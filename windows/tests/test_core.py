@@ -103,3 +103,14 @@ def test_speaker_stop_is_immediate(monkeypatch):
     done = threading.Event()
     threading.Thread(target=lambda: (sp.wait_until_done(), done.set()), daemon=True).start()
     assert done.wait(2)
+
+
+def test_action_guard_and_urls():
+    from jarvis_win import personal
+
+    assert personal.is_unbacked("abra o youtube", "Pronto, abri o YouTube.", [])
+    assert not personal.is_unbacked("abra o youtube", "Pronto, abri o YouTube.", ["open_website"])
+    assert not personal.is_unbacked("qual a capital da França?", "Paris, pronto.", [])
+    assert personal.normalize_url("youtube") == "https://youtube.com"
+    assert personal.normalize_url("receitas de bolo") is None
+    assert personal.stock_symbol("petr4") == "PETR4.SA" and personal.stock_symbol("ibov") == "^BVSP"

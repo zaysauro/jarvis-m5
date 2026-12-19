@@ -203,6 +203,7 @@ class App:
             self.controller.submit_text(text)
 
     def show(self) -> None:
+        self.controller.maybe_briefing()
         self.root.deiconify()
         self.root.lift()
         self.root.attributes("-topmost", True)
@@ -237,6 +238,7 @@ class App:
                 item("Mostrar JARVIS", lambda: self.on_ui(self.expand_from_island), default=True),
                 item("Minimizar para a island", lambda: self.on_ui(self.minimize_to_island)),
                 item(f"Falar ({self.config.hotkey})", lambda: self.controller.hotkey()),
+                item("Briefing do dia agora", lambda: self.controller.maybe_briefing(force=True)),
                 item("Parar de falar", lambda: self.controller.stop_speaking()),
                 item("Escuta contínua", lambda: self.controller.toggle_listening(),
                      checked=lambda i: self.controller.listening_enabled),

@@ -46,6 +46,10 @@ class Config:
     streaming_speech: bool = True
     earcon: bool = True
     hotkey: str = "<ctrl>+<alt>+j"
+    weather_city: str = ""  # city for weather and the daily briefing
+    stocks: list = field(default_factory=list)  # tickers the user follows (information only)
+    briefing_enabled: bool = True  # speak a briefing the first time JARVIS is opened each day
+    last_briefing: str = ""
     wake_models_dir: str = ""  # folder with hey_jarvis/melspectrogram/embedding/silero ONNX files; empty = openwakeword's own
 
     @property

@@ -81,6 +81,28 @@ class Controller:
             if self.listening_enabled:
                 self.start_detector()
             self.set_state("idle")
+            self.maybe_briefing()
+        threading.Thread(target=run, daemon=True).start()
+
+    def maybe_briefing(self, force: bool = False) -> None:
+        """Speaks the daily briefing the first time JARVIS is used each day (or on demand)."""
+        from . import personal
+        from .config import Config
+
+        today = time.strftime("%Y-%m-%d")
+        c = Config.load()
+        if not force and (not c.briefing_enabled or c.last_briefing == today):
+            return
+        if self.state != "idle":
+            return
+        c.last_briefing = today
+        c.save()
+        self.add("system", "Preparando o briefing do dia…")
+        self.set_state("tool", "briefing")
+
+        def run():
+            data = personal.gather_briefing(c)
+            self._start_turn(text="Briefing do dia", spoken=True, briefing=data)
         threading.Thread(target=run, daemon=True).start()
 
     def start_detector(self) -> None:
@@ -248,14 +270,15 @@ class Controller:
             self.speaker.stop()
             self._start_turn(text=text.strip(), spoken=False)
 
-    def _start_turn(self, pcm: np.ndarray | None = None, text: str | None = None, spoken: bool = True) -> None:
+    def _start_turn(self, pcm: np.ndarray | None = None, text: str | None = None, spoken: bool = True,
+                    briefing: str | None = None) -> None:
         cancel = threading.Event()
         if self.turn_cancel:
             self.turn_cancel.set()
         self.turn_cancel = cancel
-        threading.Thread(target=self._turn, args=(pcm, text, spoken, cancel), daemon=True).start()
+        threading.Thread(target=self._turn, args=(pcm, text, spoken, cancel, briefing), daemon=True).start()
 
-    def _turn(self, pcm, text, spoken, cancel: threading.Event) -> None:
+    def _turn(self, pcm, text, spoken, cancel: threading.Event, briefing: str | None = None) -> None:
         t0 = time.monotonic()
         timings = {}
         try:
@@ -268,7 +291,8 @@ class Controller:
                     return
             if cancel.is_set():
                 return
-            self.add("user", text)
+            if briefing is None:
+                self.add("user", text)
             chunker = SentenceChunker()
             first = {"t": None}
 
@@ -292,7 +316,8 @@ class Controller:
                     for s in chunker.push(payload):
                         self.speaker.enqueue(s)
             t_llm = time.monotonic()
-            answer = self.assistant.handle(text, on_event, stream=True, cancel=cancel)
+            answer = (self.assistant.narrate(personal_instruction(), briefing, on_event) if briefing is not None
+                      else self.assistant.handle(text, on_event, stream=True, cancel=cancel))
             timings["llm"] = round(time.monotonic() - t_llm, 2)
             if cancel.is_set():
                 return
@@ -324,3 +349,8 @@ class Controller:
 
 
 RATE_MIN = int(audio.RATE * 0.3)
+
+
+def personal_instruction() -> str:
+    from .personal import BRIEFING_INSTRUCTION
+    return BRIEFING_INSTRUCTION

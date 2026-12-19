@@ -3,12 +3,13 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import time
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable
 
-from . import system
+from . import personal, system
 from .memory import MemoryStore
 
 SAFE, CONFIRM = "safe", "confirm"
@@ -82,6 +83,42 @@ def _obj(props: dict, required: list[str]) -> dict:
     return {"type": "object", "properties": props, "required": required}
 
 
+def _watch(a: dict) -> str:
+    from .config import Config
+
+    c = Config.load()
+    split = lambda k: [x.strip().upper() for x in re.split(r"[,\s]+", a.get(k) or "") if x.strip()]  # noqa: E731
+    for t in split("add"):
+        if t not in c.stocks and "indisponível" not in personal.stock_line(t):
+            c.stocks.append(t)
+    c.stocks = [t for t in c.stocks if t not in split("remove")]
+    c.save()
+    return "Carteira acompanhada: " + (", ".join(c.stocks) or "vazia") + "."
+
+
+def _weather(a: dict) -> str:
+    from .config import Config
+
+    c = Config.load()
+    city = a.get("city") or c.weather_city
+    if not city:
+        raise RuntimeError("não sei a cidade do usuário; pergunte em qual cidade ele está")
+    if a.get("save_default"):
+        c.weather_city = city
+        c.save()
+    return personal.weather(city)
+
+
+def _stocks(a: dict) -> str:
+    from .config import Config
+
+    given = [x for x in re.split(r"[,\s]+", a.get("symbols") or "") if x]
+    lst = given or Config.load().stocks
+    if not lst:
+        raise RuntimeError("o usuário ainda não disse quais ações acompanha; pergunte e use watch_stocks")
+    return personal.stocks(lst)
+
+
 def default_tools(memory: MemoryStore) -> list[Tool]:
     s = {"type": "string"}
     app = {"type": "string", "description": "Nome do aplicativo, como o usuário falou"}
@@ -109,4 +146,14 @@ def default_tools(memory: MemoryStore) -> list[Tool]:
              lambda a: "Memória corrigida." if memory.update(int(a["id"]), a["content"]) else "Memória não encontrada."),
         Tool("forget", "Apaga uma memória pelo id (use recall para achar o id). Pede confirmação ao usuário.", _obj({"id": {"type": "integer"}}, ["id"]), CONFIRM,
              lambda a: "Memória apagada." if memory.delete(int(a["id"])) else "Memória não encontrada."),
+        Tool("open_website", "Abre um site no navegador (nova aba). Aceita nome conhecido (youtube, google, gmail, netflix, whatsapp…) ou endereço.",
+             _obj({"url": s}, ["url"]), SAFE, lambda a: personal.open_website(a["url"])),
+        Tool("browser_search", "Abre uma pesquisa no navegador: google (padrão), youtube, maps, imagens ou wikipedia.",
+             _obj({"query": s, "site": s}, ["query"]), SAFE, lambda a: personal.browser_search(a["query"], a.get("site") or "google")),
+        Tool("weather", "Previsão do tempo (agora, hoje e amanhã). Sem cidade usa a padrão; save_default=true quando o usuário disser onde mora.",
+             _obj({"city": s, "save_default": {"type": "boolean"}}, []), SAFE, _weather),
+        Tool("stocks", "Cotações e tendência (alta/baixa) das ações acompanhadas ou de tickers informados. Só informa; nunca recomende comprar ou vender.",
+             _obj({"symbols": s}, []), SAFE, _stocks),
+        Tool("watch_stocks", "Adiciona ou remove ações da lista acompanhada (usada no briefing diário).",
+             _obj({"add": s, "remove": s}, []), SAFE, _watch),
     ]
