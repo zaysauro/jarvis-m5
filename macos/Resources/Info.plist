@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>com.jarvism5.app</string>
+    <key>CFBundleIconFile</key><string>AppIcon</string>
+    <key>CFBundleName</key><string>JARVIS M5</string>
+    <key>CFBundleDisplayName</key><string>JARVIS M5</string>
+    <key>CFBundleExecutable</key><string>JarvisM5</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>0.1.0</string>
+    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleDevelopmentRegion</key><string>pt-BR</string>
+    <key>LSMinimumSystemVersion</key><string>15.0</string>
+    <key>LSUIElement</key><true/>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>NSMicrophoneUsageDescription</key>
+    <string>O JARVIS ouve seus comandos de voz. O áudio é processado localmente no seu Mac.</string>
+    <key>NSAppleEventsUsageDescription</key>
+    <string>O JARVIS usa automação para controlar aplicativos quando você pede.</string>
+</dict>
+</plist>

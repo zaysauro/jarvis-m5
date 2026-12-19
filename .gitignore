@@ -1,0 +1,13 @@
+.build/
+.swiftpm/
+*.wav
+*.aiff
+build/
+.signing-identity
+__pycache__/
+*.pyc
+.venv/
+windows/dist/
+windows/build/
+*.spec
+.pytest_cache/

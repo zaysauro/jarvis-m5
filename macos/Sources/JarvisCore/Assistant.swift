@@ -1,0 +1,137 @@
+import Foundation
+
+public enum AssistantEvent: Sendable {
+    case thinking(model: String)
+    case toolStarted(name: String, args: String)
+    case toolFinished(name: String, ok: Bool, output: String)
+    /// A piece of the spoken answer, as the model writes it (streaming only).
+    case delta(String)
+}
+
+public struct AssistantTurn: Sendable {
+    public var reply: String
+    public var model: String
+    public var toolsUsed: [String]
+    public var llmSeconds: Double
+}
+
+/// The reasoning loop: builds context (personality + long-term memory + short-term
+/// conversation), calls the routed model, runs tool calls through the policy-checked
+/// registry, and repeats until the model answers in text.
+public final class Assistant: @unchecked Sendable {
+    public let config: JarvisConfig
+    public let memory: MemoryStore
+    public let tools: ToolRegistry
+    public let provider: LLMProvider
+    public var router: ModelRouter
+    public let session = ISO8601DateFormatter().string(from: Date())
+    private var history: [ChatMessage] = []
+    private let lock = NSLock()
+
+    public init(config: JarvisConfig, memory: MemoryStore, tools: ToolRegistry, provider: LLMProvider, router: ModelRouter) {
+        self.config = config; self.memory = memory; self.tools = tools; self.provider = provider; self.router = router
+    }
+
+    /// Standard wiring used by the app and the CLI.
+    public static func makeDefault(config: JarvisConfig = .load(), source: @escaping @Sendable () -> String,
+                                   approval: @escaping ApprovalHandler) async throws -> Assistant {
+        let memory = try MemoryStore(language: config.language)
+        let registry = ToolRegistry(approval: approval)
+        for t: Tool in [OpenAppTool(), QuitAppTool(), RunningAppsTool(), SystemStatusTool(), VolumeTool(),
+                        RememberTool(store: memory, source: source), RecallTool(store: memory),
+                        CorrectMemoryTool(store: memory, source: source), ForgetTool(store: memory)] {
+            registry.register(t)
+        }
+        let provider: LLMProvider
+        var main = config.mainModel, fast: String? = config.fastModel
+        if !config.openAICompatibleURL.isEmpty, let url = URL(string: config.openAICompatibleURL) {
+            let key = config.openAICompatibleKeychainItem.isEmpty ? nil : Keychain.read(account: config.openAICompatibleKeychainItem)
+            provider = OpenAICompatibleProvider(baseURL: url, apiKey: key)
+            main = config.openAICompatibleModel; fast = nil
+        } else {
+            let ollama = OllamaProvider(baseURL: URL(string: config.ollamaURL)!, keepAlive: config.keepAlive)
+            let installed = await ollama.installedModels()
+            // Only route to the fast model if it is actually installed.
+            if let f = fast, !f.isEmpty, !installed.isEmpty, !installed.contains(f) { fast = nil }
+            provider = ollama
+        }
+        return Assistant(config: config, memory: memory, tools: registry, provider: provider,
+                         router: ModelRouter(mainModel: main, fastModel: fast))
+    }
+
+    /// Preloads the routed models (Ollama only) so the first voice request is fast.
+    public func warmUp() async -> [String: Double] {
+        guard let ollama = provider as? OllamaProvider else { return [:] }
+        var out: [String: Double] = [:]
+        for m in [router.fastModel, router.mainModel].compactMap({ $0 }) { out[m] = await ollama.preload(m) }
+        return out
+    }
+
+    public func resetConversation() { lock.withLock { history.removeAll() } }
+
+    func systemPrompt(for userText: String) -> String {
+        let df = DateFormatter(); df.locale = Locale(identifier: "pt_BR"); df.dateFormat = "EEEE, d 'de' MMMM 'de' yyyy, HH:mm"
+        var s = """
+        Você é \(config.assistantName), o assistente pessoal de IA que vive no Mac do usuário.
+        Personalidade: inteligente, profissional, calmo, conciso e natural. Fale como uma pessoa, não como um robô.
+        Responda sempre em português do Brasil, a não ser que o usuário fale outro idioma.
+        Suas respostas são faladas em voz alta: use no máximo 2 ou 3 frases curtas, sem markdown, listas, emojis ou URLs.
+        Use as ferramentas quando o pedido exigir uma ação no Mac. Nunca diga que fez algo sem que a ferramenta tenha confirmado.
+        Para bateria, CPU, memória, disco, volume ou apps abertos, chame a ferramenta: nunca invente números.
+        Quando o usuário contar uma preferência, um dado pessoal ou pedir para lembrar algo, use a ferramenta remember.
+        Para corrigir ou apagar uma memória, primeiro use recall para achar o id.
+        Data e hora atuais: \(df.string(from: Date())).
+        """
+        let pinned = (try? memory.pinned()) ?? []
+        let related = ((try? memory.search(userText, limit: 4, minScore: 0.55)) ?? []).map(\.0)
+            .filter { r in !pinned.contains { $0.id == r.id } }
+        if !pinned.isEmpty || !related.isEmpty {
+            s += "\n\nFatos sobre o USUÁRIO (a pessoa que fala com você), não sobre você. Ao responder, fale com ele na segunda pessoa (\"você\"). Memória de longo prazo, com id e origem:"
+            for m in pinned + related { s += "\n- #\(m.id) [\(m.category)] \(m.content) (origem: \(m.source))" }
+        }
+        return s
+    }
+
+    public func handle(_ text: String, stream: Bool = false,
+                       onEvent: @escaping @Sendable (AssistantEvent) -> Void = { _ in }) async throws -> AssistantTurn {
+        let model = router.model(for: text)
+        memory.logMessage(session: session, role: "user", content: text)
+        var convo = lock.withLock { history }
+        convo.append(ChatMessage(role: .user, content: text))
+        var newMessages: [ChatMessage] = [ChatMessage(role: .user, content: text)]
+        var toolsUsed: [String] = []
+        var llmTime = 0.0
+        var reply = ""
+
+        for _ in 0..<5 {
+            onEvent(.thinking(model: model))
+            let messages = [ChatMessage(role: .system, content: systemPrompt(for: text))] + convo
+            let r = stream
+                ? try await provider.chatStream(model: model, messages: messages, tools: tools.specs) { onEvent(.delta($0)) }
+                : try await provider.chat(model: model, messages: messages, tools: tools.specs)
+            llmTime += r.seconds
+            let assistantMsg = ChatMessage(role: .assistant, content: r.content, toolCalls: r.toolCalls)
+            convo.append(assistantMsg); newMessages.append(assistantMsg)
+            if r.toolCalls.isEmpty { reply = r.content; break }
+            for call in r.toolCalls {
+                onEvent(.toolStarted(name: call.name, args: call.argumentsJSON))
+                let result = await tools.execute(call)
+                toolsUsed.append(call.name)
+                onEvent(.toolFinished(name: call.name, ok: result.ok, output: result.output))
+                let msg = ChatMessage(role: .tool, content: result.output, toolCallID: call.id, toolName: call.name)
+                convo.append(msg); newMessages.append(msg)
+            }
+        }
+        if reply.isEmpty { reply = "Pronto." }
+        memory.logMessage(session: session, role: "assistant", content: reply)
+        lock.withLock {
+            history.append(contentsOf: newMessages)
+            // Short-term context: keep only the last N user turns.
+            let userIdx = history.indices.filter { history[$0].role == .user }
+            if userIdx.count > config.maxConversationTurns {
+                history.removeFirst(userIdx[userIdx.count - config.maxConversationTurns])
+            }
+        }
+        return AssistantTurn(reply: reply, model: model, toolsUsed: toolsUsed, llmSeconds: llmTime)
+    }
+}

@@ -1,0 +1,13 @@
+numpy>=1.26
+requests>=2.31
+psutil>=5.9
+sounddevice>=0.4.6
+onnxruntime>=1.17
+openwakeword>=0.6.0
+faster-whisper>=1.0
+pystray>=0.19
+pillow>=10.0
+pynput>=1.7
+pywin32>=306; sys_platform == "win32"
+pycaw>=20240210; sys_platform == "win32"
+comtypes>=1.2; sys_platform == "win32"
