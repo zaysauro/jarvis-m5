@@ -7,7 +7,9 @@ public enum ToolRisk: String, Sendable { case safe, confirm }
 public struct ToolResult: Sendable {
     public var output: String
     public var ok: Bool
-    public init(_ output: String, ok: Bool = true) { self.output = output; self.ok = ok }
+    /// The user said no in the approval dialog: the turn ends here, without asking the model again.
+    public var refused = false
+    public init(_ output: String, ok: Bool = true, refused: Bool = false) { self.output = output; self.ok = ok; self.refused = refused }
 }
 
 public protocol Tool: Sendable {
@@ -50,7 +52,7 @@ public final class ToolRegistry: @unchecked Sendable {
             let desc = tool.describe(args)
             let ok = await approval(desc)
             audit.record("tool.approval", ["tool": call.name, "args": call.argumentsJSON, "approved": ok ? "yes" : "no"])
-            if !ok { return ToolResult("O usuário não autorizou: \(desc)", ok: false) }
+            if !ok { return ToolResult("O usuário não autorizou: \(desc)", ok: false, refused: true) }
         }
         let start = Date()
         let result = await tool.run(args)

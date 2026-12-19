@@ -55,6 +55,10 @@ public struct JarvisConfig: Codable, Sendable {
     public var neuralVoicePT: String = "pf_dora"
     public var neuralVoiceEN: String = "af_heart"
     public var neuralVoiceSpeed: Double = 1.0
+    /// Gmail address for read-only e-mail tools (the app password is in the Keychain).
+    public var gmailAddress: String = ""
+    /// RSS/Atom feeds to summarize: [{"name": "...", "url": "..."}]
+    public var feeds: [FeedSource] = []
 
     public init() {}
 
@@ -93,6 +97,8 @@ public struct JarvisConfig: Codable, Sendable {
         neuralVoicePT = v(.neuralVoicePT, neuralVoicePT)
         neuralVoiceEN = v(.neuralVoiceEN, neuralVoiceEN)
         neuralVoiceSpeed = v(.neuralVoiceSpeed, neuralVoiceSpeed)
+        gmailAddress = v(.gmailAddress, gmailAddress)
+        feeds = v(.feeds, feeds)
     }
 
     /// True when the bundled "hey jarvis" model should be used instead of Whisper phrase spotting.
@@ -151,4 +157,10 @@ public extension JarvisConfig {
         }
         return cfg
     }
+}
+
+public struct FeedSource: Codable, Sendable, Equatable {
+    public var name: String
+    public var url: String
+    public init(name: String, url: String) { self.name = name; self.url = url }
 }

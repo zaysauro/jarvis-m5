@@ -145,7 +145,7 @@ final class Controller: ObservableObject {
             do {
                 assistant = try await Assistant.makeDefault(config: config, source: { "voz" }, approval: { desc in
                     await MainActor.run { Controller.askApproval(desc) }
-                })
+                }, log: { [weak self] msg in Task { @MainActor in self?.add(.system, msg) } })
                 add(.system, "Carregando modelos locais…")
                 let loads = await assistant!.warmUp()
                 for (m, t) in loads.sorted(by: { $0.key < $1.key }) { add(.system, String(format: "%@ pronto em %.1fs", m, t)) }

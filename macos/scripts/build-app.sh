@@ -13,7 +13,7 @@ cp .build/release/JarvisM5 "$APP/Contents/MacOS/JarvisM5"
 cp .build/release/jarvisctl build/jarvisctl
 cp Resources/Info.plist "$APP/Contents/Info.plist"
 cp Resources/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
-cp Sidecar/jarvis_audio.py Sidecar/jarvis_tts.py "$APP/Contents/Resources/"
+cp Sidecar/jarvis_audio.py Sidecar/jarvis_tts.py Sidecar/jarvis_mail.py "$APP/Contents/Resources/"
 
 # Signature: ad hoc by default. Set JARVIS_SIGN_IDENTITY to a development certificate
 # (security find-identity -v -p codesigning) so macOS keeps the microphone grant across rebuilds.

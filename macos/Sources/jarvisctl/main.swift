@@ -38,7 +38,7 @@ func fail(_ s: String) -> Never { FileHandle.standardError.write(Data((s + "\n")
                 if autoYes { print("  [aprovado por --yes] \(desc)"); return true }
                 print("  Confirmar: \(desc)? [s/N] ", terminator: "")
                 return ["s", "sim", "y", "yes"].contains((readLine() ?? "").lowercased())
-            })
+            }, log: { print("  [\($0)]") })
             let streamMode = args.contains("--stream")
             let t0 = Date()
             final class Flag: @unchecked Sendable { var first = true; var chunker = SentenceChunker() }

@@ -43,6 +43,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Parar de falar", action: #selector(stopSpeaking), keyEquivalent: "")
         listenItem = menu.addItem(withTitle: "Escuta contínua (palavra de ativação)", action: #selector(toggleListening), keyEquivalent: "")
         menu.addItem(.separator())
+        menu.addItem(withTitle: "Conectar Gmail…", action: #selector(connectGmail), keyEquivalent: "")
+        menu.addItem(withTitle: "Editar conexões MCP…", action: #selector(editMCP), keyEquivalent: "")
         menu.addItem(withTitle: "Abrir pasta de dados", action: #selector(openData), keyEquivalent: "")
         menu.addItem(.separator())
         menu.addItem(withTitle: "Sair do JARVIS", action: #selector(quit), keyEquivalent: "q")
@@ -149,6 +151,53 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     @objc func talk() { showPanel(); controller.hotkeyPressed() }
     @objc func stopSpeaking() { controller.stopSpeaking() }
     @objc func toggleListening() { controller.toggleListening() }
+
+    @objc func editMCP() {
+        MCPConfigFile.writeExampleIfMissing()
+        NSWorkspace.shared.open(MCPConfigFile.url)
+    }
+
+    /// Asks for the Gmail address and a Google *app password* (typed by the user, stored in the Keychain).
+    @objc func connectGmail() {
+        NSApp.activate(ignoringOtherApps: true)
+        let alert = NSAlert()
+        alert.messageText = "Conectar Gmail (somente leitura)"
+        alert.informativeText = """
+        O JARVIS lê e resume seus e-mails pelo IMAP, sem marcar nada como lido e sem enviar, mover ou apagar.
+        Use uma senha de app do Google (myaccount.google.com/apppasswords; requer verificação em duas etapas), não a senha da conta.
+        A senha fica no Porta-chaves do macOS e nunca é enviada ao modelo.
+        """
+        let box = NSStackView(frame: NSRect(x: 0, y: 0, width: 300, height: 54))
+        box.orientation = .vertical; box.spacing = 6
+        let address = NSTextField(string: JarvisConfig.load().gmailAddress)
+        address.placeholderString = "voce@gmail.com"
+        let password = NSSecureTextField(string: "")
+        password.placeholderString = "senha de app (16 letras)"
+        [address, password].forEach { $0.translatesAutoresizingMaskIntoConstraints = false; box.addArrangedSubview($0)
+            $0.widthAnchor.constraint(equalToConstant: 300).isActive = true }
+        alert.accessoryView = box
+        alert.addButton(withTitle: "Conectar")
+        alert.addButton(withTitle: "Abrir página de senhas de app")
+        alert.addButton(withTitle: "Cancelar")
+        alert.window.initialFirstResponder = address
+        switch alert.runModal() {
+        case .alertFirstButtonReturn:
+            guard !address.stringValue.isEmpty, !password.stringValue.isEmpty else { return }
+            _ = Gmail.connect(address: address.stringValue, appPassword: password.stringValue)
+            Task {
+                let r = await EmailListTool().run(["limit": "1", "unread_only": false])
+                await MainActor.run {
+                    let ok = NSAlert()
+                    ok.messageText = r.ok ? "Gmail conectado ✓" : "Não foi possível conectar"
+                    ok.informativeText = r.ok ? "Experimente: “Jarvis, resuma meus e-mails não lidos.”" : r.output
+                    ok.runModal()
+                }
+            }
+        case .alertSecondButtonReturn:
+            NSWorkspace.shared.open(URL(string: "https://myaccount.google.com/apppasswords")!)
+        default: break
+        }
+    }
     @objc func openData() { NSWorkspace.shared.open(JarvisPaths.supportDirectory) }
     @objc func quit() { NSApp.terminate(nil) }
 }
