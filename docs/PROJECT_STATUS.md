@@ -1,6 +1,25 @@
 # Project status
 
-_Updated 2026-12-18. Version 0.2.0 (Phase 3: voice pipeline and wake word)._
+_Updated 2026-12-19. Version 0.3.0 (look, neural voice, connections, real actions, proactive briefing)._
+
+## 0.3.0: verification
+
+| Feature | Status | Evidence |
+|---|---|---|
+| Glass panel, aurora, particles, live border, orbiting orb | ✅ | Snapshots rendered by the app; idle CPU ~3% while visible, animations pause when hidden |
+| Island at the top of the screen | ✅ | Minimize/expand through the app; shows live reply while speaking; ~2.7% CPU idle, 13–14% while speaking (audio included) |
+| Island click/hover with a real mouse | 🟡 | Built with SwiftUI tap/hover; not clicked by a person yet |
+| Neural voice (Kokoro, pf_dora / af_heart) | ✅ | Sidecar warm: 0.4–0.6 s per sentence; Whisper transcribed both samples exactly |
+| MCP client (stdio + HTTP) | ✅ (stdio) | Local test server: tools listed, auto-approved call answered; confirmed call refused → "Tudo bem, não fiz isso." HTTP transport not run against a real server |
+| Web search + page reader | ✅ | “últimas novidades do Ollama” → web_search → summary |
+| Gmail read-only (IMAP) | 🟡 | Parser and error paths tested (wrong password → clear message; not connected → model tells you to connect). Not run against your mailbox |
+| Feeds / social | ✅ | G1 RSS and Bluesky profile read and summarized. Reddit now needs a login for RSS, so it is not offered |
+| Weather (Open-Meteo) | ✅ | São Paulo and Rio reports from live data (tool run directly) |
+| Stocks (Yahoo chart data) | ✅ | PETR4, VALE3, ITUB4, AAPL, IBOV, BTC-USD; “último pregão” on closed-market days; unknown ticker rejected |
+| Action guard | ✅ (unit) | Claim without a tool is caught; with a tool, or without an action request, passes |
+| Websites / searches / tabs / files / Shortcuts / commands | 🟡 | Built; URL building unit-tested; live runs pending (see below) |
+| Calendar, reminders, event heads-up, daily briefing | 🟡 | Built; needs your Calendar/Reminders permission on first use |
+| Windows: island, orb, websites, weather, stocks, briefing, guard | 🟡 | Unit tests + Tk render on macOS; not run on a Windows PC |
 
 ## Phase 3: verification
 
