@@ -125,7 +125,22 @@ final class Controller: ObservableObject {
 
     // MARK: Lifecycle
 
+    private var neural: NeuralVoice?
+
+    /// Starts the Kokoro voice in the background; until it is ready the system voice speaks.
+    private func startNeuralVoice() {
+        guard config.voiceEngine == "neural", let script = NeuralVoice.locateScript(),
+              FileManager.default.isExecutableFile(atPath: config.sidecarPython) else { return }
+        let n = NeuralVoice(settings: .init(python: config.sidecarPython, script: script, voicePT: config.neuralVoicePT,
+                                            voiceEN: config.neuralVoiceEN, speed: config.neuralVoiceSpeed))
+        n.onStatus = { [weak self] msg in Task { @MainActor in self?.add(.system, msg) } }
+        n.start()
+        neural = n
+        speaker.neural = n
+    }
+
     func boot() {
+        startNeuralVoice()
         Task {
             do {
                 assistant = try await Assistant.makeDefault(config: config, source: { "voz" }, approval: { desc in
@@ -144,6 +159,7 @@ final class Controller: ObservableObject {
     }
 
     func shutdown() {
+        neural?.stop()
         sidecar?.stop()
         audio.stop()
         transcriber.stop()

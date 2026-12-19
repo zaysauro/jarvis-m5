@@ -5,17 +5,21 @@ import SwiftUI
 /// Floating, non-activating panel that can appear over any app.
 final class FloatingPanel: NSPanel {
     init(content: NSView) {
-        super.init(contentRect: NSRect(x: 0, y: 0, width: 360, height: 520),
-                   styleMask: [.titled, .closable, .fullSizeContentView, .nonactivatingPanel],
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 380, height: 620),
+                   styleMask: [.borderless, .nonactivatingPanel, .fullSizeContentView],
                    backing: .buffered, defer: false)
-        titleVisibility = .hidden
-        titlebarAppearsTransparent = true
+        // Fully transparent window: the SwiftUI view draws its own rounded glass body.
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = true
         isMovableByWindowBackground = true
         level = .floating
         collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
         isReleasedWhenClosed = false
         hidesOnDeactivate = false
         contentView = content
+        content.wantsLayer = true
+        content.layer?.backgroundColor = .clear
     }
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { orderOut(nil) }   // Esc hides the panel
@@ -45,7 +49,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for i in menu.items { i.target = self }
         statusItem.menu = menu
 
-        panel = FloatingPanel(content: NSHostingView(rootView: PanelView(controller: controller)))
+        panel = FloatingPanel(content: NSHostingView(rootView: PanelView(controller: controller, onClose: { [weak self] in self?.panel.orderOut(nil) })))
         controller.onStateChange = { [weak self] s in self?.updateIcon(s); self?.writeState(s) }
         writeState(.starting)
 
@@ -111,16 +115,25 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
 
     /// Renders the panel's own view to PNG (no Screen Recording permission needed).
     func saveSnapshot() {
-        guard let view = panel.contentView, let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return }
-        view.cacheDisplay(in: view.bounds, to: rep)
-        try? rep.representation(using: .png, properties: [:])?.write(to: JarvisPaths.supportDirectory.appendingPathComponent("panel.png"))
+        // SwiftUI render of the panel over a sample wallpaper (the live window's behind-window blur can't be captured
+        // without Screen Recording permission, so the backdrop stands in for the desktop).
+        let view = ZStack {
+            LinearGradient(colors: [Color(red: 0.05, green: 0.1, blue: 0.25), Color(red: 0.35, green: 0.12, blue: 0.4),
+                                    Color(red: 0.9, green: 0.45, blue: 0.3)], startPoint: .topLeading, endPoint: .bottomTrailing)
+            PanelView(controller: controller, snapshot: true).padding(30)
+        }.frame(width: 440, height: 680)
+        let r = ImageRenderer(content: view)
+        r.scale = 2
+        if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+            try? rep.representation(using: .png, properties: [:])?.write(to: JarvisPaths.supportDirectory.appendingPathComponent("panel.png"))
+        }
     }
 
     func showPanel() {
         if !panel.isVisible {
             if let screen = NSScreen.main {
                 let f = screen.visibleFrame
-                panel.setFrameOrigin(NSPoint(x: f.maxX - 380, y: f.maxY - 540))
+                panel.setFrameOrigin(NSPoint(x: f.maxX - 400, y: f.maxY - 640))
             }
         }
         panel.orderFrontRegardless()

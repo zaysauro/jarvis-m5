@@ -11,7 +11,7 @@ public final class LiveAudio: @unchecked Sendable {
 
     public let engine = AVAudioEngine()
     let player = AVAudioPlayerNode()
-    let playFormat = AVAudioFormat(standardFormatWithSampleRate: 22_050, channels: 1)!
+    let playFormat = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1)!
     private let target = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: 16_000, channels: 1, interleaved: false)!
     private var converter: AVAudioConverter?
     private let lock = NSLock()
@@ -229,6 +229,8 @@ public final class StreamingSpeaker: @unchecked Sendable {
     /// Called once per `speak` session when the first audio is scheduled.
     public var onFirstAudio: (@Sendable () -> Void)?
     private var announcedFirst = false
+    /// Natural neural voice; when it is not ready (or fails) the system voice is used.
+    public var neural: NeuralVoice?
 
     public init(audio: LiveAudio, language: String, voiceIdentifier: String, rate: Float) {
         self.audio = audio
@@ -280,6 +282,42 @@ public final class StreamingSpeaker: @unchecked Sendable {
             return (queue.removeFirst(), generation)
         }
         guard let (text, gen) = next else { checkDone(); return }
+        if let neural, neural.isReady {
+            Task { [weak self] in
+                guard let self else { return }
+                do {
+                    let pcm = try await neural.synthesize(text)
+                    if self.lock.withLock({ self.generation != gen }) { return }
+                    self.schedule(pcm, gen: gen)
+                    self.pump()   // synthesize the next sentence while this one plays
+                } catch {
+                    if self.lock.withLock({ self.generation != gen }) { return }
+                    self.systemVoice(text, gen: gen)
+                }
+            }
+            return
+        }
+        systemVoice(text, gen: gen)
+    }
+
+    private func schedule(_ pcm: AVAudioPCMBuffer, gen: Int) {
+        let first: Bool = lock.withLock {
+            inFlight += 1
+            if announcedFirst { return false }
+            announcedFirst = true; return true
+        }
+        if first { onFirstAudio?() }
+        audio.play(pcm) { [weak self] in
+            guard let self else { return }
+            let stale = self.lock.withLock { () -> Bool in
+                if self.generation != gen { return true }
+                self.inFlight = max(0, self.inFlight - 1); return false
+            }
+            if !stale { self.checkDone() }
+        }
+    }
+
+    private func systemVoice(_ text: String, gen: Int) {
         let u = AVSpeechUtterance(string: text)
         u.voice = voice; u.rate = rate; u.prefersAssistiveTechnologySettings = false
         var finished = false

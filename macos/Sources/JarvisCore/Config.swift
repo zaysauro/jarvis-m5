@@ -50,6 +50,11 @@ public struct JarvisConfig: Codable, Sendable {
     public var earcon: Bool = true
     public var sidecarPython: String = NSString(string: "~/.jarvis-m5/venv/bin/python").expandingTildeInPath
     public var wakeModelsDirectory: String = NSString(string: "~/.jarvis-m5/models/oww").expandingTildeInPath
+    /// "neural" (Kokoro, natural voice; falls back to the system voice) or "system" (AVSpeechSynthesizer).
+    public var voiceEngine: String = "neural"
+    public var neuralVoicePT: String = "pf_dora"
+    public var neuralVoiceEN: String = "af_heart"
+    public var neuralVoiceSpeed: Double = 1.0
 
     public init() {}
 
@@ -84,6 +89,10 @@ public struct JarvisConfig: Codable, Sendable {
         earcon = v(.earcon, earcon)
         sidecarPython = v(.sidecarPython, sidecarPython)
         wakeModelsDirectory = v(.wakeModelsDirectory, wakeModelsDirectory)
+        voiceEngine = v(.voiceEngine, voiceEngine)
+        neuralVoicePT = v(.neuralVoicePT, neuralVoicePT)
+        neuralVoiceEN = v(.neuralVoiceEN, neuralVoiceEN)
+        neuralVoiceSpeed = v(.neuralVoiceSpeed, neuralVoiceSpeed)
     }
 
     /// True when the bundled "hey jarvis" model should be used instead of Whisper phrase spotting.
