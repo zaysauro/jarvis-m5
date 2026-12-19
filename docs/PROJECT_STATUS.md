@@ -17,8 +17,12 @@ _Updated 2026-12-19. Version 0.3.0 (look, neural voice, connections, real action
 | Weather (Open-Meteo) | ✅ | São Paulo and Rio reports from live data (tool run directly) |
 | Stocks (Yahoo chart data) | ✅ | PETR4, VALE3, ITUB4, AAPL, IBOV, BTC-USD; “último pregão” on closed-market days; unknown ticker rejected |
 | Action guard | ✅ (unit) | Claim without a tool is caught; with a tool, or without an action request, passes |
-| Websites / searches / tabs / files / Shortcuts / commands | 🟡 | Built; URL building unit-tested; live runs pending (see below) |
-| Calendar, reminders, event heads-up, daily briefing | 🟡 | Built; needs your Calendar/Reminders permission on first use |
+| Websites and browser searches | ✅ | “Abra o YouTube” → open_website (2b); “Pesquise no YouTube receitas de bolo de cenoura” → browser_search; both opened in the browser |
+| Honest about missing abilities | ✅ | “Ligue as luzes da sala” and “mande WhatsApp para a Ana”: no false “feito”; it said it has no such tool and offered Shortcuts / WhatsApp Web |
+| Tabs / files / Shortcuts / commands | 🟡 | Built; tabs need the macOS Automation permission the first time; not run live yet |
+| Daily briefing | ✅ | First launch of the day: briefing spoken 5.2 s after launch (12.5 s of LLM); asked for the city and Calendar permission because neither was set |
+| Calendar, reminders, event heads-up | 🟡 | Built; waiting for your Calendar/Reminders permission |
+| Weather / stocks through the model | ✅ | “Como está o tempo em São Paulo hoje?” → weather; “Como estão minhas ações?” → stocks, no advice |
 | Windows: island, orb, websites, weather, stocks, briefing, guard | 🟡 | Unit tests + Tk render on macOS; not run on a Windows PC |
 
 ## Phase 3: verification
@@ -71,6 +75,8 @@ Each item was checked on its own. "Verified" means observed on this Mac, not inf
 | Unit tests | 6 tests in 5 suites, all passing (`swift test`) |
 
 ## Known issues
+
+- With ~35 tools the prompt is longer: 9b answers that use a tool now take ~18–24 s of LLM time (was ~13–16 s). Trimming tool descriptions or routing tool groups is the next optimization.
 
 0. **Microphone permission and ad hoc signing.** The app is signed ad hoc. One rebuild started with no microphone access (it worked again after the next launch). Signing with your Apple Development certificate would keep the permission stable. Set `JARVIS_SIGN_IDENTITY` (see README).
 0. **Low Power Mode was on** and another local model server shared the GPU during testing. Model times varied from 2 s to 33 s for the same kind of request.

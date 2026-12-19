@@ -333,8 +333,14 @@ public enum Briefing {
         let today = cal.startOfDay(for: Date()), tomorrow = cal.date(byAdding: .day, value: 1, to: today)!
         async let weather: String? = config.weatherCity.isEmpty ? nil : (try? await Weather.report(city: config.weatherCity).get())
         async let stocks: String? = config.stocks.isEmpty ? nil : await Stocks.report(config.stocks)
-        async let events = Agenda.shared.events(from: Date(), to: tomorrow)
-        async let reminders = Agenda.shared.pendingReminders(dueBy: tomorrow)
+        // Never wait on a permission dialog here: ask in the background and leave the agenda out this time.
+        let ag = Agenda.shared
+        let canEvents = EKEventStore.authorizationStatus(for: .event) == .fullAccess
+        let canReminders = EKEventStore.authorizationStatus(for: .reminder) == .fullAccess
+        if !canEvents { Task { _ = await ag.access(.event) } }
+        if !canReminders { Task { _ = await ag.access(.reminder) } }
+        async let events = canEvents ? ag.events(from: Date(), to: tomorrow) : nil
+        async let reminders = canReminders ? ag.pendingReminders(dueBy: tomorrow) : nil
         async let mail: ToolResult? = Gmail.isConfigured ? await EmailListTool().run(["unread_only": true, "limit": "8"]) : nil
         async let news: ToolResult? = config.feeds.isEmpty ? nil : await ReadFeedsTool().run(["per_feed": "3"])
 
@@ -345,6 +351,7 @@ public enum Briefing {
         if let evs = await events {
             parts.append("AGENDA DE HOJE\n" + (evs.isEmpty ? "Nenhum compromisso restante hoje." : evs.map(Agenda.describe).joined(separator: "\n")))
         }
+        if !canEvents { parts.append("AGENDA: aguardando a permissão de acesso ao Calendário (diga ao usuário para permitir).") }
         if let rs = await reminders, !rs.isEmpty { parts.append("LEMBRETES PARA HOJE\n" + rs.prefix(10).map { "- \($0.title ?? "")" }.joined(separator: "\n")) }
         if let m = await mail { parts.append("E-MAILS NÃO LIDOS\n" + m.output) }
         if let n = await news { parts.append("NOTÍCIAS\n" + n.output) }
