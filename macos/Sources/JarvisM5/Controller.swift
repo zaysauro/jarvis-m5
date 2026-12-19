@@ -1,3 +1,4 @@
+import EventKit
 import AppKit
 import Foundation
 import JarvisCore
@@ -155,7 +156,66 @@ final class Controller: ObservableObject {
             do { try await transcriber.warmUp() } catch { add(.system, "Reconhecimento de voz indisponível: \(error)") }
             if listeningEnabled { await startAlwaysOn() }
             if !state.isError { set(.idle) }
+            startEventAlerts()
+            maybeBriefing()
         }
+    }
+
+    // MARK: Proactive: daily briefing and event heads-ups
+
+    private var alerted = Set<String>()
+    private var alertTimer: Timer?
+
+    static var todayKey: String { let f = DateFormatter(); f.dateFormat = "yyyy-MM-dd"; return f.string(from: Date()) }
+
+    /// Speaks the briefing the first time JARVIS is used each day (launch, Mac wake, panel opened). `force` runs it on demand.
+    func maybeBriefing(force: Bool = false) {
+        let today = Controller.todayKey
+        var fresh = JarvisConfig.load()
+        guard force || (fresh.briefingEnabled && fresh.lastBriefing != today) else { return }
+        guard assistant != nil, state == .idle else { return }
+        fresh.lastBriefing = today; fresh.save()
+        speaker.stop(); turnTask?.cancel()
+        turnTask = Task {
+            add(.system, "Preparando o briefing do dia…")
+            set(.tool("briefing"))
+            let data = await Briefing.gather()
+            if Task.isCancelled { return }
+            await process("Briefing do dia", spokenAt: Date(), briefing: data)
+        }
+    }
+
+    /// Every minute: a spoken heads-up `eventAlertMinutes` before each calendar event (only once calendar access was granted).
+    private func startEventAlerts() {
+        alertTimer?.invalidate()
+        alertTimer = Timer.scheduledTimer(withTimeInterval: 60, repeats: true) { [weak self] _ in
+            Task { @MainActor in await self?.checkEvents() }
+        }
+        Task { await checkEvents() }
+    }
+
+    private func checkEvents() async {
+        let minutes = JarvisConfig.load().eventAlertMinutes
+        guard minutes > 0, EKEventStore.authorizationStatus(for: .event) == .fullAccess else { return }
+        let now = Date()
+        guard let evs = await Agenda.shared.events(from: now, to: now.addingTimeInterval(Double(minutes) * 60 + 30)) else { return }
+        for e in evs where !e.isAllDay && e.startDate > now {
+            let key = "\(e.eventIdentifier ?? e.title ?? "")@\(e.startDate.timeIntervalSince1970)"
+            guard !alerted.contains(key), state == .idle else { continue }
+            alerted.insert(key)
+            let mins = max(1, Int((e.startDate.timeIntervalSince(now) / 60).rounded()))
+            await announce("Lembrete: daqui a \(mins) minuto\(mins == 1 ? "" : "s"), \(e.title ?? "um compromisso")\(e.location.map { ", em \($0)" } ?? "").")
+        }
+    }
+
+    /// Speaks a proactive notice (shown in the panel and the island).
+    func announce(_ text: String) async {
+        guard await ensureAudio() else { return }
+        add(.assistant, text)
+        speaker.beginSession()
+        speaker.enqueue(text)
+        await speaker.waitUntilDone()
+        if state == .speaking { set(.idle) }
     }
 
     func shutdown() {
@@ -243,7 +303,8 @@ final class Controller: ObservableObject {
     func toggleListening() {
         listeningEnabled.toggle()
         config.wakeWordEnabled = listeningEnabled
-        config.save()
+        // Re-read before saving so changes made by tools (stocks, city, feeds…) are kept.
+        var fresh = JarvisConfig.load(); fresh.wakeWordEnabled = listeningEnabled; fresh.save()
         sidecar?.stop(); sidecar = nil; sidecarVAD = false
         if listeningEnabled {
             Task { await startAlwaysOn(); set(state) }
@@ -387,12 +448,12 @@ final class Controller: ObservableObject {
         turnTask = Task { await process(t, spokenAt: Date()) }
     }
 
-    private func process(_ text: String, spokenAt: Date) async {
+    private func process(_ text: String, spokenAt: Date, briefing: String? = nil) async {
         guard let assistant else { set(.error("Assistente ainda iniciando")); return }
         guard await ensureAudio() else { return }
         turnStart = spokenAt
         lastTimings = lastTimings.filter { $0.key == "stt" }
-        add(.user, text)
+        if briefing == nil { add(.user, text) }
         speaker.beginSession()
         let streaming = config.streamingSpeech
         final class Box: @unchecked Sendable {
@@ -403,7 +464,7 @@ final class Controller: ObservableObject {
         let box = Box()
         let speaker = self.speaker
         do {
-            let turn = try await assistant.handle(text, stream: streaming) { [weak self] ev in
+            let onEvent: @Sendable (AssistantEvent) -> Void = { [weak self] ev in
                 // Runs inside this turn's task: stop feeding speech as soon as it is cancelled (barge-in).
                 if Task.isCancelled { return }
                 if case .delta(let d) = ev {
@@ -419,6 +480,12 @@ final class Controller: ObservableObject {
                     case .delta: break
                     }
                 }
+            }
+            let turn: AssistantTurn
+            if let briefing {
+                turn = try await assistant.narrate(Briefing.instruction, data: briefing, stream: streaming, onEvent: onEvent)
+            } else {
+                turn = try await assistant.handle(text, stream: streaming, onEvent: onEvent)
             }
             if Task.isCancelled { return }
             if streaming { if let rest = box.flush() { speaker.enqueue(rest) } }

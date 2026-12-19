@@ -128,6 +128,17 @@ func fail(_ s: String) -> Never { FileHandle.standardError.write(Data((s + "\n")
             }
         } catch { fail("Erro: \(error)") }
 
+    case "tool":
+        // Runs one tool directly, without the model: jarvisctl tool weather '{"city":"Recife"}'
+        guard args.count > 1 else { fail("uso: jarvisctl tool <nome> '{json}'") }
+        let a = try? await Assistant.makeDefault(config: config, source: { "cli" }, approval: { desc in
+            print("  Confirmar: \(desc)? [s/N] ", terminator: "")
+            return ["s", "sim", "y", "yes"].contains((readLine() ?? "").lowercased())
+        })
+        guard let a else { fail("não consegui iniciar") }
+        let json = args.count > 2 ? args[2] : "{}"
+        let r = await a.tools.execute(ToolCall(id: "cli", name: args[1], argumentsJSON: json))
+        print((r.ok ? "" : "FALHOU: ") + r.output)
     case "route":
         let r = ModelRouter(mainModel: config.mainModel, fastModel: config.fastModel)
         let t = args.count > 1 ? args[1] : ""

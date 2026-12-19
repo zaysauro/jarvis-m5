@@ -16,6 +16,10 @@
     <key>NSHighResolutionCapable</key><true/>
     <key>NSMicrophoneUsageDescription</key>
     <string>O JARVIS ouve seus comandos de voz. O áudio é processado localmente no seu Mac.</string>
+    <key>NSCalendarsFullAccessUsageDescription</key>
+    <string>O JARVIS lê sua agenda para o briefing do dia e cria compromissos quando você pede.</string>
+    <key>NSRemindersFullAccessUsageDescription</key>
+    <string>O JARVIS lê e cria lembretes quando você pede.</string>
     <key>NSAppleEventsUsageDescription</key>
     <string>O JARVIS usa automação para controlar aplicativos quando você pede.</string>
 </dict>

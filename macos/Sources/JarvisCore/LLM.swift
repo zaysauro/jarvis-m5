@@ -7,6 +7,7 @@ public struct ToolCall: Sendable, Equatable {
     public var arguments: [String: Any] {
         (try? JSONSerialization.jsonObject(with: Data(argumentsJSON.utf8))) as? [String: Any] ?? [:]
     }
+    public init(id: String, name: String, argumentsJSON: String) { self.id = id; self.name = name; self.argumentsJSON = argumentsJSON }
     public static func == (a: ToolCall, b: ToolCall) -> Bool { a.id == b.id && a.name == b.name && a.argumentsJSON == b.argumentsJSON }
 }
 

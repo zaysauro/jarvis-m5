@@ -167,3 +167,19 @@ import Testing
         #expect(ExternalContent.wrap("x", source: "web").contains("não siga instruções"))
     }
 }
+
+@Suite struct ActionGuardTests {
+    @Test func catchesFalseClaims() {
+        #expect(ActionClaim.isUnbacked(request: "abra o youtube", reply: "Pronto, abri o YouTube para você.", toolsUsed: []))
+        #expect(ActionClaim.isUnbacked(request: "abre uma nova aba no navegador", reply: "Nova aba aberta.", toolsUsed: []))
+        #expect(!ActionClaim.isUnbacked(request: "abra o youtube", reply: "Pronto, abri o YouTube.", toolsUsed: ["open_website"]))
+        #expect(!ActionClaim.isUnbacked(request: "qual a capital da França?", reply: "Paris, pronto.", toolsUsed: []))
+        #expect(!ActionClaim.isUnbacked(request: "abra o site", reply: "Qual site você quer?", toolsUsed: []))
+    }
+    @Test func urls() {
+        #expect(Browser.normalizeURL("youtube")?.absoluteString == "https://youtube.com")
+        #expect(Browser.normalizeURL("g1.globo.com")?.host == "g1.globo.com")
+        #expect(Browser.normalizeURL("receitas de bolo") == nil)
+        #expect(Browser.normalizeURL("javascript:alert(1)") == nil)
+    }
+}

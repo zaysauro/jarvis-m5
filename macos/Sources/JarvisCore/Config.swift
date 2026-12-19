@@ -59,6 +59,16 @@ public struct JarvisConfig: Codable, Sendable {
     public var gmailAddress: String = ""
     /// RSS/Atom feeds to summarize: [{"name": "...", "url": "..."}]
     public var feeds: [FeedSource] = []
+    /// City for weather and the daily briefing.
+    public var weatherCity: String = ""
+    /// Tickers the user follows (PETR4, AAPL…), for the briefing. Information only, never advice.
+    public var stocks: [String] = []
+    /// Speak a briefing the first time JARVIS is opened (or the Mac wakes) each day.
+    public var briefingEnabled: Bool = true
+    /// Last day (yyyy-MM-dd) a briefing ran.
+    public var lastBriefing: String = ""
+    /// Spoken heads-up this many minutes before calendar events (0 = off).
+    public var eventAlertMinutes: Int = 10
 
     public init() {}
 
@@ -99,6 +109,11 @@ public struct JarvisConfig: Codable, Sendable {
         neuralVoiceSpeed = v(.neuralVoiceSpeed, neuralVoiceSpeed)
         gmailAddress = v(.gmailAddress, gmailAddress)
         feeds = v(.feeds, feeds)
+        weatherCity = v(.weatherCity, weatherCity)
+        stocks = v(.stocks, stocks)
+        briefingEnabled = v(.briefingEnabled, briefingEnabled)
+        lastBriefing = v(.lastBriefing, lastBriefing)
+        eventAlertMinutes = v(.eventAlertMinutes, eventAlertMinutes)
     }
 
     /// True when the bundled "hey jarvis" model should be used instead of Whisper phrase spotting.

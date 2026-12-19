@@ -67,6 +67,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Parar de falar", action: #selector(stopSpeaking), keyEquivalent: "")
         listenItem = menu.addItem(withTitle: "Escuta contínua (palavra de ativação)", action: #selector(toggleListening), keyEquivalent: "")
         menu.addItem(.separator())
+        menu.addItem(withTitle: "Briefing do dia agora", action: #selector(briefingNow), keyEquivalent: "")
         menu.addItem(withTitle: "Conectar Gmail…", action: #selector(connectGmail), keyEquivalent: "")
         menu.addItem(withTitle: "Editar conexões MCP…", action: #selector(editMCP), keyEquivalent: "")
         menu.addItem(withTitle: "Abrir pasta de dados", action: #selector(openData), keyEquivalent: "")
@@ -126,6 +127,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         term.resume()
         sigterm = term
 
+        // First use of the day after the Mac wakes also gets the briefing.
+        NSWorkspace.shared.notificationCenter.addObserver(forName: NSWorkspace.didWakeNotification, object: nil, queue: .main) { [weak self] _ in
+            MainActor.assumeIsolated { DispatchQueue.main.asyncAfter(deadline: .now() + 5) { self?.controller.maybeBriefing() } }
+        }
         controller.boot()
         if islandMode { showIsland() }
         else if ProcessInfo.processInfo.environment["JARVIS_HIDE_PANEL"] == nil { showPanel() }
@@ -246,9 +251,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         writeState(controller.state)
     }
 
+    @objc func briefingNow() { if !islandMode { showPanel() }; controller.maybeBriefing(force: true) }
+
     @objc func toggleIsland() { islandMode ? expandFromIsland() : minimizeToIsland() }
 
     func showPanel() {
+        controller.maybeBriefing()
         if islandMode { expandFromIsland(); return }
         if !panel.isVisible {
             if let screen = NSScreen.main {
