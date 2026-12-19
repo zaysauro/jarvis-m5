@@ -366,6 +366,7 @@ struct PanelView: View {
     @ObservedObject private var vis = UIVisibility.shared
     var onClose: () -> Void = {}
     var onMinimize: () -> Void = {}
+    var onQuit: () -> Void = {}
     /// Snapshot rendering (ImageRenderer can't draw AppKit-backed views): stand-ins for blur, scroll view and text field.
     var snapshot = false
     @FocusState private var typing: Bool
@@ -430,6 +431,7 @@ struct PanelView: View {
             .lineLimit(1).fixedSize()
             HeaderButton(symbol: "capsule", help: "Minimizar para a island", action: onMinimize)
             HeaderButton(symbol: "xmark", help: "Esconder (Esc)", action: onClose)
+            HeaderButton(symbol: "power", help: "Encerrar o JARVIS (⌘Q): para tudo e fecha o app", danger: true, action: onQuit)
         }
     }
 
@@ -505,12 +507,14 @@ struct PanelView: View {
 struct HeaderButton: View {
     let symbol: String
     let help: String
+    var danger = false
     let action: () -> Void
     @State private var hover = false
     var body: some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: 9.5, weight: .bold)).foregroundStyle(.white.opacity(hover ? 1 : 0.7))
-                .frame(width: 22, height: 22).glass(Circle())
+            Image(systemName: symbol).font(.system(size: 9.5, weight: .bold))
+                .foregroundStyle(danger ? Theme.red.opacity(hover ? 1 : 0.85) : .white.opacity(hover ? 1 : 0.7))
+                .frame(width: 22, height: 22).glass(Circle(), tint: danger && hover ? Theme.red : .white)
                 .scaleEffect(hover ? 1.12 : 1)
         }
         .buttonStyle(.plain).help(help)
@@ -653,6 +657,7 @@ struct IslandView: View {
     @ObservedObject private var vis = UIVisibility.shared
     var onExpand: () -> Void = {}
     var onTalk: () -> Void = {}
+    var onQuit: () -> Void = {}
     var snapshot = false
     @State private var hover = false
     @State private var shown = false
@@ -703,12 +708,13 @@ struct IslandView: View {
                 HStack(spacing: 6) {
                     IslandButton(symbol: controller.state.isListening ? "stop.fill" : "mic.fill", tint: tint, help: "Falar (⌥⌘J)", action: onTalk)
                     IslandButton(symbol: "arrow.up.left.and.arrow.down.right", tint: tint, help: "Abrir o painel", action: onExpand)
+                    IslandButton(symbol: "power", tint: Theme.red, help: "Encerrar o JARVIS", action: onQuit)
                 }
                 .transition(.scale.combined(with: .opacity))
             }
         }
         .padding(.leading, 8).padding(.trailing, 12).padding(.vertical, 7)
-        .frame(width: wide ? 420 : (hover ? 330 : 270), alignment: .leading)
+        .frame(width: wide ? 420 : (hover ? 360 : 270), alignment: .leading)
         .background {
             ZStack {
                 if snapshot { Color(red: 0.05, green: 0.07, blue: 0.12).opacity(0.85) } else { VisualEffect(material: .hudWindow) }

@@ -9,6 +9,7 @@ _Updated 2026-12-19. Version 0.3.0 (look, neural voice, connections, real action
 | Glass panel, aurora, particles, live border, orbiting orb | ✅ | Snapshots rendered by the app; idle CPU ~3% while visible, animations pause when hidden |
 | Island at the top of the screen | ✅ | Minimize/expand through the app; shows live reply while speaking; ~2.7% CPU idle, 13–14% while speaking (audio included) |
 | Island click/hover with a real mouse | 🟡 | Built with SwiftUI tap/hover; not clicked by a person yet |
+| Kill switch | ✅ | Power button in the panel and the island, ⌘Q, menu “Encerrar o JARVIS”, SIGTERM: app, voice, Whisper and detector all gone in < 4 s (hard exit after 3 s if anything hangs or a dialog is open) |
 | Neural voice (Kokoro, pf_dora / af_heart) | ✅ | Sidecar warm: 0.4–0.6 s per sentence; Whisper transcribed both samples exactly |
 | MCP client (stdio + HTTP) | ✅ (stdio) | Local test server: tools listed, auto-approved call answered; confirmed call refused → "Tudo bem, não fiz isso." HTTP transport not run against a real server |
 | Web search + page reader | ✅ | “últimas novidades do Ollama” → web_search → summary |
@@ -76,7 +77,7 @@ Each item was checked on its own. "Verified" means observed on this Mac, not inf
 
 ## Known issues
 
-- With ~35 tools the prompt is longer: 9b answers that use a tool now take ~18–24 s of LLM time (was ~13–16 s). Trimming tool descriptions or routing tool groups is the next optimization.
+- Fixed: with ~35 tools the prompt is ≈4.3k tokens. It used to be re-evaluated on every request (12–14 s) because the date/time sat at the top of the system prompt, and it exceeded Ollama's default 4096-token context. Now the instructions + tools are a fixed prefix (date, time and memories travel with the user message), the context is 8192, and the prefix is primed at launch: prompt evaluation 0.1–0.7 s, total LLM time 5–7 s with a tool and ~2.5 s without (was 19–22 s). If another app evicts Ollama's cache, the next request pays the 12 s once.
 
 0. **Microphone permission and ad hoc signing.** The app is signed ad hoc. One rebuild started with no microphone access (it worked again after the next launch). Signing with your Apple Development certificate would keep the permission stable. Set `JARVIS_SIGN_IDENTITY` (see README).
 0. **Low Power Mode was on** and another local model server shared the GPU during testing. Model times varied from 2 s to 33 s for the same kind of request.

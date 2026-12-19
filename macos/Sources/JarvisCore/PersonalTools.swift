@@ -22,7 +22,23 @@ public enum Weather {
         }
     }
 
+    /// "Curitiba Paraná", "Curitiba, PR", "São José dos Campos SP": the geocoder only knows the city name,
+    /// so try the full text, then the part before a comma, then drop trailing words (state names/abbreviations).
     static func geocode(_ city: String) async -> (name: String, lat: Double, lon: Double)? {
+        var tries = [city]
+        if let comma = city.split(separator: ",").first { tries.append(String(comma)) }
+        var words = city.replacingOccurrences(of: ",", with: " ").split(separator: " ").map(String.init)
+        while words.count > 1 { words.removeLast(); tries.append(words.joined(separator: " ")) }
+        var seen = Set<String>()
+        for t in tries {
+            let k = t.trimmingCharacters(in: .whitespaces)
+            guard !k.isEmpty, seen.insert(k.lowercased()).inserted else { continue }
+            if let r = await geocodeOnce(k) { return r }
+        }
+        return nil
+    }
+
+    static func geocodeOnce(_ city: String) async -> (name: String, lat: Double, lon: Double)? {
         var c = URLComponents(string: "https://geocoding-api.open-meteo.com/v1/search")!
         c.queryItems = [.init(name: "name", value: city), .init(name: "count", value: "1"), .init(name: "language", value: "pt")]
         guard let (d, _) = try? await Web.get(c.url!), let j = try? JSONSerialization.jsonObject(with: d) as? [String: Any],

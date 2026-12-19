@@ -94,7 +94,7 @@ public struct OllamaProvider: LLMProvider {
         }
         var body: [String: Any] = ["model": model, "messages": msgs, "stream": stream,
                                    "think": false, "keep_alive": keepAlive,
-                                   "options": ["temperature": 0.3]]
+                                   "options": ["temperature": 0.3, "num_ctx": Self.contextTokens]]
         if !tools.isEmpty { body["tools"] = tools.map(\.asOpenAIDict) }
         return body
     }
@@ -116,6 +116,7 @@ public struct OllamaProvider: LLMProvider {
         let json = try await postJSON(baseURL.appendingPathComponent("api/chat"),
                                       body: body(model: model, messages: messages, tools: tools, stream: false), headers: [:])
         guard let message = json["message"] as? [String: Any] else { throw LLMError.invalidResponse("\(json)") }
+        Self.logStats(json, model: model)
         return LLMReply(content: Self.stripThinking((message["content"] as? String) ?? ""),
                         toolCalls: Self.toolCalls(message), model: model, seconds: Date().timeIntervalSince(start))
     }
@@ -152,10 +153,20 @@ public struct OllamaProvider: LLMProvider {
                     if !piece.isEmpty { content += piece; onDelta(piece) }
                 }
             }
-            if obj["done"] as? Bool == true { break }
+            if obj["done"] as? Bool == true { Self.logStats(obj, model: model); break }
         }
         return LLMReply(content: Self.stripThinking(content), toolCalls: calls, model: model,
                         seconds: Date().timeIntervalSince(start))
+    }
+
+    /// JARVIS_LLM_STATS=1: prints Ollama's own timings (prompt evaluation vs generation) to stderr.
+    static func logStats(_ o: [String: Any], model: String) {
+        guard ProcessInfo.processInfo.environment["JARVIS_LLM_STATS"] == "1" else { return }
+        func n(_ k: String) -> Double { (o[k] as? Double) ?? Double((o[k] as? Int) ?? 0) }
+        let line = String(format: "[llm %@] prompt %.0f tok (%.2fs, cache miss part) · gera %.0f tok (%.2fs) · load %.2fs · total %.2fs\n",
+                          model, n("prompt_eval_count"), n("prompt_eval_duration") / 1e9, n("eval_count"), n("eval_duration") / 1e9,
+                          n("load_duration") / 1e9, n("total_duration") / 1e9)
+        FileHandle.standardError.write(Data(line.utf8))
     }
 
     /// Some models emit <think>...</think> even with think=false; never speak it.
@@ -165,6 +176,18 @@ public struct OllamaProvider: LLMProvider {
             out.removeSubrange(r.lowerBound..<e.upperBound)
         }
         return out.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Context window. The instructions plus ~35 tools are ≈4k tokens, so 4096 (Ollama's default) would cut them off.
+    public static let contextTokens = 8192
+
+    /// Loads the model and evaluates `messages` + `tools` once (1 token generated), filling Ollama's prompt cache.
+    public func prime(_ model: String, messages: [ChatMessage], tools: [ToolSpec]) async -> Double {
+        let start = Date()
+        var b = body(model: model, messages: messages, tools: tools, stream: false)
+        b["options"] = ["temperature": 0.3, "num_ctx": Self.contextTokens, "num_predict": 1]
+        _ = try? await postJSON(baseURL.appendingPathComponent("api/chat"), body: b, headers: [:])
+        return Date().timeIntervalSince(start)
     }
 
     /// Loads a model into memory ahead of the first request (empty chat = load only).

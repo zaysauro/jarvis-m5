@@ -476,7 +476,10 @@ final class Controller: ObservableObject {
                     switch ev {
                     case .thinking(let m): if self.state != .speaking && !self.state.isListening { self.set(.thinking(m)) }
                     case .toolStarted(let n, _): if self.state != .speaking && !self.state.isListening { self.set(.tool(n)) }
-                    case .toolFinished(let n, let ok, let out): self.add(.tool, "\(ok ? "✓" : "✗") \(n): \(out)")
+                    case .toolFinished(let n, let ok, let out):
+                        // Hide the internal "external content" markers in the panel.
+                        let shown = out.components(separatedBy: "\n").filter { !$0.hasPrefix("<<") }.joined(separator: " ")
+                        self.add(.tool, "\(ok ? "✓" : "✗") \(n): \(shown)")
                     case .delta: break
                     }
                 }

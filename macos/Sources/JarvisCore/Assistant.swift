@@ -72,7 +72,11 @@ public final class Assistant: @unchecked Sendable {
     public func warmUp() async -> [String: Double] {
         guard let ollama = provider as? OllamaProvider else { return [:] }
         var out: [String: Double] = [:]
-        for m in [router.fastModel, router.mainModel].compactMap({ $0 }) { out[m] = await ollama.preload(m) }
+        // Load each model and evaluate the fixed prefix (instructions + tools) once, so the first real request is fast.
+        let prefix = [ChatMessage(role: .system, content: staticPrompt()), ChatMessage(role: .user, content: "oi")]
+        for m in [router.fastModel, router.mainModel].compactMap({ $0 }) {
+            out[m] = await ollama.prime(m, messages: prefix, tools: tools.specs)
+        }
         return out
     }
 
@@ -82,10 +86,10 @@ public final class Assistant: @unchecked Sendable {
                         onEvent: @escaping @Sendable (AssistantEvent) -> Void = { _ in }) async throws -> AssistantTurn {
         let model = router.mainModel
         onEvent(.thinking(model: model))
-        let messages = [ChatMessage(role: .system, content: systemPrompt(for: "")),
-                        ChatMessage(role: .user, content: instruction + "\n\n" + ExternalContent.wrap(data, source: "briefing"))]
-        let r = stream ? try await provider.chatStream(model: model, messages: messages, tools: []) { onEvent(.delta($0)) }
-                       : try await provider.chat(model: model, messages: messages, tools: [])
+        let messages = prompt([ChatMessage(role: .user, content: instruction + "\n\n" + ExternalContent.wrap(data, source: "briefing"))], userText: "")
+        // Same tools as normal requests so the cached prefix is reused; the instruction asks for text only.
+        let r = stream ? try await provider.chatStream(model: model, messages: messages, tools: tools.specs) { onEvent(.delta($0)) }
+                       : try await provider.chat(model: model, messages: messages, tools: tools.specs)
         lock.withLock {
             history.append(ChatMessage(role: .user, content: "Me dê o briefing do dia."))
             history.append(ChatMessage(role: .assistant, content: r.content))
@@ -96,9 +100,10 @@ public final class Assistant: @unchecked Sendable {
 
     public func resetConversation() { lock.withLock { history.removeAll() } }
 
-    func systemPrompt(for userText: String) -> String {
-        let df = DateFormatter(); df.locale = Locale(identifier: "pt_BR"); df.dateFormat = "EEEE, d 'de' MMMM 'de' yyyy, HH:mm"
-        var s = """
+    /// Instructions that never change between requests. Together with the tool list they form a fixed prompt prefix
+    /// that Ollama keeps cached, so each request only evaluates the new tokens (≈0.3 s instead of ≈14 s).
+    func staticPrompt() -> String {
+        """
         Você é \(config.assistantName), o assistente pessoal de IA que vive no Mac do usuário.
         Personalidade: inteligente, profissional, calmo, conciso e natural. Fale como uma pessoa, não como um robô.
         Responda sempre em português do Brasil, a não ser que o usuário fale outro idioma.
@@ -113,8 +118,13 @@ public final class Assistant: @unchecked Sendable {
         Para fatos atuais ou que você não sabe, use web_search; para e-mails, email_list/email_search; para novidades, read_feeds.
         Tempo: weather. Ações: stocks (só informe alta/baixa e números; nunca recomende comprar ou vender). Agenda: calendar_events/create_event. \
         Lembretes: reminders/create_reminder. Resumo do dia: daily_briefing.
-        Data e hora atuais: \(df.string(from: Date())).
         """
+    }
+
+    /// Per-request context (date/time and related memories). It goes with the user's message, after the cached prefix.
+    func requestContext(for userText: String) -> String {
+        let df = DateFormatter(); df.locale = Locale(identifier: "pt_BR"); df.dateFormat = "EEEE, d 'de' MMMM 'de' yyyy, HH:mm"
+        var s = "[Contexto — data e hora atuais: \(df.string(from: Date())). ISO: \(ISO8601DateFormatter.local.string(from: Date()))]"
         let pinned = (try? memory.pinned()) ?? []
         let related = ((try? memory.search(userText, limit: 4, minScore: 0.55)) ?? []).map(\.0)
             .filter { r in !pinned.contains { $0.id == r.id } }
@@ -123,6 +133,15 @@ public final class Assistant: @unchecked Sendable {
             for m in pinned + related { s += "\n- #\(m.id) [\(m.category)] \(m.content) (origem: \(m.source))" }
         }
         return s
+    }
+
+    /// Full prompt for a request: fixed system prefix, history, and the last user message carrying the context.
+    func prompt(_ convo: [ChatMessage], userText: String) -> [ChatMessage] {
+        var msgs = [ChatMessage(role: .system, content: staticPrompt())] + convo
+        if let i = msgs.lastIndex(where: { $0.role == .user }) {
+            msgs[i].content = requestContext(for: userText) + "\n\n" + msgs[i].content
+        }
+        return msgs
     }
 
     public func handle(_ text: String, stream: Bool = false,
@@ -141,7 +160,7 @@ public final class Assistant: @unchecked Sendable {
         var nudged = false
         rounds: for _ in 0..<6 {
             onEvent(.thinking(model: model))
-            let messages = [ChatMessage(role: .system, content: systemPrompt(for: text))] + convo
+            let messages = prompt(convo, userText: text)
             let buffered = guardActions && toolsUsed.isEmpty
             let r = stream && !buffered
                 ? try await provider.chatStream(model: model, messages: messages, tools: tools.specs) { onEvent(.delta($0)) }
@@ -196,4 +215,9 @@ public final class Assistant: @unchecked Sendable {
         }
         return AssistantTurn(reply: reply, model: model, toolsUsed: toolsUsed, llmSeconds: llmTime)
     }
+}
+
+extension ISO8601DateFormatter {
+    /// Local time without seconds offset noise, e.g. 2026-12-19T15:40:00-03:00.
+    static let local: ISO8601DateFormatter = { let f = ISO8601DateFormatter(); f.timeZone = .current; return f }()
 }

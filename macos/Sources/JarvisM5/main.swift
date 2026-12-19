@@ -23,6 +23,13 @@ final class FloatingPanel: NSPanel {
     }
     override var canBecomeKey: Bool { true }
     override func cancelOperation(_ sender: Any?) { orderOut(nil) }   // Esc hides the panel
+    /// ⌘Q in the panel quits JARVIS (the panel never makes the app active, so the menu shortcut alone would not reach it).
+    override func performKeyEquivalent(with e: NSEvent) -> Bool {
+        if e.modifierFlags.intersection(.deviceIndependentFlagsMask) == .command, e.charactersIgnoringModifiers == "q" {
+            (NSApp.delegate as? AppDelegate)?.quit(); return true
+        }
+        return super.performKeyEquivalent(with: e)
+    }
 }
 
 /// Window for the island: transparent, above normal windows, never takes keyboard focus.
@@ -72,13 +79,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         menu.addItem(withTitle: "Editar conexões MCP…", action: #selector(editMCP), keyEquivalent: "")
         menu.addItem(withTitle: "Abrir pasta de dados", action: #selector(openData), keyEquivalent: "")
         menu.addItem(.separator())
-        menu.addItem(withTitle: "Sair do JARVIS", action: #selector(quit), keyEquivalent: "q")
+        menu.addItem(withTitle: "Encerrar o JARVIS (para tudo)", action: #selector(quit), keyEquivalent: "q")
         for i in menu.items { i.target = self }
         statusItem.menu = menu
 
         panel = FloatingPanel(content: NSHostingView(rootView: PanelView(controller: controller,
             onClose: { [weak self] in self?.panel.orderOut(nil) },
-            onMinimize: { [weak self] in self?.minimizeToIsland() })))
+            onMinimize: { [weak self] in self?.minimizeToIsland() },
+            onQuit: { [weak self] in self?.quit() })))
         islandItem?.state = islandMode ? .on : .off
         controller.onStateChange = { [weak self] s in self?.updateIcon(s); self?.writeState(s) }
         // Pause all animations of a window that is not on screen.
@@ -123,7 +131,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Quit cleanly on SIGTERM (e.g. `pkill`), so child processes are stopped.
         signal(SIGTERM, SIG_IGN)
         let term = DispatchSource.makeSignalSource(signal: SIGTERM, queue: .main)
-        term.setEventHandler { NSApp.terminate(nil) }
+        term.setEventHandler { [weak self] in self?.quit() }
         term.resume()
         sigterm = term
 
@@ -201,7 +209,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // A fresh hosting view replays the entrance animation each time.
         island.contentView = NSHostingView(rootView: IslandView(controller: controller,
             onExpand: { [weak self] in self?.expandFromIsland() },
-            onTalk: { [weak self] in self?.controller.hotkeyPressed() }))
+            onTalk: { [weak self] in self?.controller.hotkeyPressed() },
+            onQuit: { [weak self] in self?.quit() }))
         island.contentView?.wantsLayer = true
         island.contentView?.layer?.backgroundColor = .clear
         island.setFrame(islandFrame(screen), display: true)
@@ -326,7 +335,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
     @objc func openData() { NSWorkspace.shared.open(JarvisPaths.supportDirectory) }
-    @objc func quit() { NSApp.terminate(nil) }
+    /// Kill switch: stops speech and listening, closes every helper process and quits — even if a dialog is open
+    /// or something is stuck (hard exit after 3 s).
+    @objc func quit() {
+        controller.stopSpeaking()
+        panel.orderOut(nil); island.orderOut(nil)
+        if NSApp.modalWindow != nil { NSApp.abortModal() }
+        controller.shutdown()
+        DispatchQueue.global().asyncAfter(deadline: .now() + 3) { exit(0) }
+        NSApp.terminate(nil)
+    }
+
+    func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply { .terminateNow }
 }
 
 MainActor.assumeIsolated {

@@ -57,12 +57,24 @@ WMO = {0: "céu limpo", 1: "predominantemente limpo", 2: "parcialmente nublado",
        81: "pancadas de chuva", 82: "pancadas fortes de chuva", 95: "tempestade", 96: "tempestade", 99: "tempestade"}
 
 
+def _geocode(city: str):
+    """Tries "Curitiba Paraná", then "Curitiba" etc.: the geocoder only knows city names."""
+    tries, words = [city, city.split(",")[0]], city.replace(",", " ").split()
+    while len(words) > 1:
+        words.pop()
+        tries.append(" ".join(words))
+    for t in dict.fromkeys(x.strip() for x in tries if x.strip()):
+        r = requests.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": t, "count": 1, "language": "pt"},
+                         timeout=10).json().get("results")
+        if r:
+            return r[0]
+    return None
+
+
 def weather(city: str) -> str:
-    g = requests.get("https://geocoding-api.open-meteo.com/v1/search", params={"name": city, "count": 1, "language": "pt"},
-                     timeout=10).json().get("results")
+    g = _geocode(city)
     if not g:
         raise RuntimeError(f"não encontrei a cidade {city}")
-    g = g[0]
     j = requests.get("https://api.open-meteo.com/v1/forecast", params={
         "latitude": g["latitude"], "longitude": g["longitude"], "timezone": "auto", "forecast_days": 3,
         "current": "temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m",
