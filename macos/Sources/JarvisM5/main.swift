@@ -25,11 +25,34 @@ final class FloatingPanel: NSPanel {
     override func cancelOperation(_ sender: Any?) { orderOut(nil) }   // Esc hides the panel
 }
 
+/// Window for the island: transparent, above normal windows, never takes keyboard focus.
+final class IslandPanel: NSPanel {
+    init() {
+        super.init(contentRect: NSRect(x: 0, y: 0, width: 460, height: 116),
+                   styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+        isOpaque = false
+        backgroundColor = .clear
+        hasShadow = false
+        level = .statusBar
+        collectionBehavior = [.canJoinAllSpaces, .stationary, .fullScreenAuxiliary, .ignoresCycle]
+        isReleasedWhenClosed = false
+        hidesOnDeactivate = false
+    }
+    override var canBecomeKey: Bool { false }
+}
+
 @MainActor
 final class AppDelegate: NSObject, NSApplicationDelegate {
     let controller = Controller()
     var statusItem: NSStatusItem!
     var panel: FloatingPanel!
+    let island = IslandPanel()
+    /// Minimized to the island (remembered across launches).
+    var islandMode = UserDefaults.standard.bool(forKey: "islandMode") {
+        didSet { UserDefaults.standard.set(islandMode, forKey: "islandMode"); islandItem?.state = islandMode ? .on : .off }
+    }
+    var islandItem: NSMenuItem?
+    var panelOrigin: NSPoint?
     var hotKey: HotKey?
     var listenItem: NSMenuItem?
     var sigterm: DispatchSourceSignal?
@@ -39,6 +62,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         updateIcon(.starting)
         let menu = NSMenu()
         menu.addItem(withTitle: "Mostrar JARVIS", action: #selector(togglePanel), keyEquivalent: "")
+        islandItem = menu.addItem(withTitle: "Minimizar para a island", action: #selector(toggleIsland), keyEquivalent: "")
         menu.addItem(withTitle: "Falar  (⌥⌘J)", action: #selector(talk), keyEquivalent: "")
         menu.addItem(withTitle: "Parar de falar", action: #selector(stopSpeaking), keyEquivalent: "")
         listenItem = menu.addItem(withTitle: "Escuta contínua (palavra de ativação)", action: #selector(toggleListening), keyEquivalent: "")
@@ -51,8 +75,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         for i in menu.items { i.target = self }
         statusItem.menu = menu
 
-        panel = FloatingPanel(content: NSHostingView(rootView: PanelView(controller: controller, onClose: { [weak self] in self?.panel.orderOut(nil) })))
+        panel = FloatingPanel(content: NSHostingView(rootView: PanelView(controller: controller,
+            onClose: { [weak self] in self?.panel.orderOut(nil) },
+            onMinimize: { [weak self] in self?.minimizeToIsland() })))
+        islandItem?.state = islandMode ? .on : .off
         controller.onStateChange = { [weak self] s in self?.updateIcon(s); self?.writeState(s) }
+        // Pause all animations of a window that is not on screen.
+        for (w, isPanel) in [(panel as NSWindow, true), (island as NSWindow, false)] {
+            NotificationCenter.default.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: w, queue: .main) { n in
+                guard let w = n.object as? NSWindow else { return }
+                let on = w.isVisible && w.occlusionState.contains(.visible)
+                MainActor.assumeIsolated { if isPanel { UIVisibility.shared.panel = on } else { UIVisibility.shared.island = on } }
+            }
+        }
         writeState(.starting)
 
         // Local diagnostics: other processes on this Mac can ask for a panel snapshot.
@@ -62,7 +97,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // Text request from Shortcuts / scripts on this Mac (same path as typing in the panel).
         DistributedNotificationCenter.default().addObserver(forName: .init("com.jarvism5.ask"), object: nil, queue: .main) { [weak self] n in
             let text = n.userInfo?["text"] as? String ?? ""
-            MainActor.assumeIsolated { self?.showPanel(); self?.controller.typed = text; self?.controller.submitTyped() }
+            MainActor.assumeIsolated { if self?.islandMode != true { self?.showPanel() }; self?.controller.typed = text; self?.controller.submitTyped() }
         }
         // Debug only (launch with JARVIS_DEBUG_INJECT=1): play a 16 kHz mono WAV into the pipeline as if spoken.
         if ProcessInfo.processInfo.environment["JARVIS_DEBUG_INJECT"] == "1" {
@@ -70,6 +105,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
                 let path = n.userInfo?["text"] as? String ?? ""
                 MainActor.assumeIsolated { self?.controller.inject(path: path) }
             }
+        }
+        // Local diagnostics / Shortcuts: "on" minimizes to the island, "off" expands the panel.
+        DistributedNotificationCenter.default().addObserver(forName: .init("com.jarvism5.island"), object: nil, queue: .main) { [weak self] n in
+            let on = (n.userInfo?["text"] as? String ?? "on") == "on"
+            MainActor.assumeIsolated { on ? self?.minimizeToIsland() : self?.expandFromIsland() }
         }
         // Same action as the hotkey, for Shortcuts / scripts on this Mac.
         DistributedNotificationCenter.default().addObserver(forName: .init("com.jarvism5.talk"), object: nil, queue: .main) { [weak self] _ in
@@ -87,7 +127,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         sigterm = term
 
         controller.boot()
-        if ProcessInfo.processInfo.environment["JARVIS_HIDE_PANEL"] == nil { showPanel() }
+        if islandMode { showIsland() }
+        else if ProcessInfo.processInfo.environment["JARVIS_HIDE_PANEL"] == nil { showPanel() }
     }
 
     func applicationWillTerminate(_ n: Notification) { controller.shutdown() }
@@ -105,7 +146,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let obj: [String: Any] = ["state": s == .idle ? "Pronto · \(controller.hint)" : s.label, "symbol": s.symbol,
                                   "listeningEnabled": controller.listeningEnabled, "lastWake": controller.wakeInfo,
                                   "timings": controller.lastTimings.mapValues { (($0 * 100).rounded() / 100) }, "pid": ProcessInfo.processInfo.processIdentifier,
-                                  "panelVisible": panel?.isVisible ?? false, "hotkeyRegistered": hotKey != nil,
+                                  "panelVisible": panel?.isVisible ?? false, "islandVisible": island.isVisible, "hotkeyRegistered": hotKey != nil,
                                   "entries": controller.entries.suffix(12).map { e -> String in
                                       switch e.kind { case .user: return "user: " + e.text; case .assistant: return "jarvis: " + e.text
                                       case .tool: return "tool: " + e.text; case .system: return "system: " + e.text } },
@@ -129,9 +170,86 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let img = r.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
             try? rep.representation(using: .png, properties: [:])?.write(to: JarvisPaths.supportDirectory.appendingPathComponent("panel.png"))
         }
+        let islandView = ZStack(alignment: .top) {
+            LinearGradient(colors: [Color(red: 0.05, green: 0.1, blue: 0.25), Color(red: 0.35, green: 0.12, blue: 0.4)],
+                           startPoint: .leading, endPoint: .trailing)
+            Rectangle().fill(.black.opacity(0.85)).frame(height: 24)   // stand-in for the menu bar
+            IslandView(controller: controller, snapshot: true).padding(.top, 24)
+        }.frame(width: 520, height: 150)
+        let ri = ImageRenderer(content: islandView)
+        ri.scale = 2
+        if let img = ri.nsImage, let tiff = img.tiffRepresentation, let rep = NSBitmapImageRep(data: tiff) {
+            try? rep.representation(using: .png, properties: [:])?.write(to: JarvisPaths.supportDirectory.appendingPathComponent("island.png"))
+        }
     }
 
+    // MARK: Island
+
+    /// Top center of the screen, just under the menu bar (and the notch).
+    func islandFrame(_ screen: NSScreen) -> NSRect {
+        let f = screen.frame, v = screen.visibleFrame
+        return NSRect(x: f.midX - 230, y: v.maxY - 116, width: 460, height: 116)
+    }
+
+    func showIsland() {
+        guard let screen = NSScreen.main else { return }
+        // A fresh hosting view replays the entrance animation each time.
+        island.contentView = NSHostingView(rootView: IslandView(controller: controller,
+            onExpand: { [weak self] in self?.expandFromIsland() },
+            onTalk: { [weak self] in self?.controller.hotkeyPressed() }))
+        island.contentView?.wantsLayer = true
+        island.contentView?.layer?.backgroundColor = .clear
+        island.setFrame(islandFrame(screen), display: true)
+        island.orderFrontRegardless()
+        writeState(controller.state)
+    }
+
+    /// Panel shrinks toward the top of the screen and fades; the island pops in.
+    func minimizeToIsland() {
+        islandMode = true
+        guard panel.isVisible, let screen = panel.screen ?? NSScreen.main else { showIsland(); return }
+        panelOrigin = panel.frame.origin
+        let target = NSPoint(x: screen.frame.midX - panel.frame.width / 2, y: screen.visibleFrame.maxY - panel.frame.height * 0.35)
+        NSAnimationContext.runAnimationGroup({ ctx in
+            ctx.duration = 0.28
+            ctx.timingFunction = CAMediaTimingFunction(name: .easeIn)
+            panel.animator().setFrameOrigin(target)
+            panel.animator().alphaValue = 0
+        }, completionHandler: { [weak self] in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.panel.orderOut(nil)
+                self.panel.alphaValue = 1
+                if let o = self.panelOrigin { self.panel.setFrameOrigin(o) }
+                self.showIsland()
+            }
+        })
+    }
+
+    /// The island disappears and the panel slides down from it.
+    func expandFromIsland() {
+        islandMode = false
+        island.orderOut(nil)
+        guard let screen = NSScreen.main else { showPanel(); return }
+        let f = screen.visibleFrame
+        let dest = panelOrigin ?? NSPoint(x: f.maxX - 400, y: f.maxY - 640)
+        panel.setFrameOrigin(NSPoint(x: screen.frame.midX - panel.frame.width / 2, y: f.maxY - panel.frame.height * 0.35))
+        panel.alphaValue = 0
+        panel.orderFrontRegardless()
+        panel.makeKey()
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.34
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.2, 0.9, 0.25, 1)
+            panel.animator().setFrameOrigin(dest)
+            panel.animator().alphaValue = 1
+        }
+        writeState(controller.state)
+    }
+
+    @objc func toggleIsland() { islandMode ? expandFromIsland() : minimizeToIsland() }
+
     func showPanel() {
+        if islandMode { expandFromIsland(); return }
         if !panel.isVisible {
             if let screen = NSScreen.main {
                 let f = screen.visibleFrame
@@ -148,7 +266,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
 
     @objc func togglePanel() { panel.isVisible ? panel.orderOut(nil) : showPanel() }
-    @objc func talk() { showPanel(); controller.hotkeyPressed() }
+    /// In island mode the hotkey keeps JARVIS small: the island shows listening and the reply.
+    @objc func talk() { if !islandMode { showPanel() } else if !island.isVisible { showIsland() }; controller.hotkeyPressed() }
     @objc func stopSpeaking() { controller.stopSpeaking() }
     @objc func toggleListening() { controller.toggleListening() }
 

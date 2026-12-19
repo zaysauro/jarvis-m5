@@ -15,7 +15,7 @@ import threading
 import time
 from pathlib import Path
 
-from . import __version__, audio
+from . import __version__, audio, ui
 from .assistant import Assistant
 from .config import Config, data_dir
 from .controller import STATE_LABELS, Controller
@@ -68,22 +68,32 @@ class App:
         self.root = tk.Tk()
         self.root.title("JARVIS M5")
         self.root.attributes("-topmost", True)
-        self.root.configure(bg="#0a1220")
-        self.root.geometry("420x520+60+60")
+        self.root.configure(bg=ui.BG)
+        self.root.geometry("400x600+60+60")
         self.root.protocol("WM_DELETE_WINDOW", self.hide)
         try:
             self.root.iconphoto(True, __import__("PIL.ImageTk", fromlist=["PhotoImage"]).PhotoImage(tray_image()))
         except Exception:
             pass
-        self.canvas = tk.Canvas(self.root, width=120, height=120, bg="#0a1220", highlightthickness=0)
-        self.canvas.pack(pady=(14, 4))
-        self.orb = self.canvas.create_oval(30, 30, 90, 90, fill="#3aa0ff", outline="")
-        self.ring = self.canvas.create_oval(18, 18, 102, 102, outline="#3aa0ff", width=3)
-        self.label = tk.Label(self.root, text="Iniciando…", fg="#cfe8ff", bg="#0a1220", font=("Segoe UI", 12, "bold"))
+        ui.apply_glass(self.root)
+        top = tk.Frame(self.root, bg=ui.BG)
+        top.pack(fill="x", padx=14, pady=(10, 0))
+        tk.Label(top, text="J·A·R·V·I·S", fg="#9fc4ff", bg=ui.BG, font=("Consolas", 11, "bold")).pack(side="left")
+        tk.Button(top, text="⌃", command=self.minimize_to_island, bg="#14213a", fg="#dce9f7", relief="flat",
+                  width=3, cursor="hand2").pack(side="right")
+        self.clock = tk.Label(top, text="", fg="#6f86a3", bg=ui.BG, font=("Consolas", 9))
+        self.clock.pack(side="right", padx=8)
+        self.canvas = tk.Canvas(self.root, width=210, height=210, bg=ui.BG, highlightthickness=0, cursor="hand2")
+        self.canvas.pack(pady=(4, 2))
+        self.orb = ui.Orb(self.canvas, 105, 105, 95)
+        self.canvas.bind("<Button-1>", lambda e: self.controller.hotkey())
+        self.state, self.detail_text, self.level, self.phase = "starting", "", 0.0, 0.0
+        self.label = tk.Label(self.root, text="Iniciando…", fg="#cfe8ff", bg="#101a30", font=("Segoe UI", 10, "bold"),
+                              padx=14, pady=4)
         self.label.pack()
-        self.hint = tk.Label(self.root, text="", fg="#6f86a3", bg="#0a1220", font=("Segoe UI", 9))
+        self.hint = tk.Label(self.root, text="", fg="#6f86a3", bg=ui.BG, font=("Segoe UI", 9))
         self.hint.pack()
-        self.log = tk.Text(self.root, height=16, bg="#0f1a2c", fg="#dce9f7", relief="flat", wrap="word",
+        self.log = tk.Text(self.root, height=12, bg="#0c1528", fg="#dce9f7", relief="flat", wrap="word",
                            font=("Segoe UI", 10), padx=8, pady=6, state="disabled")
         self.log.tag_configure("user", foreground="#8fd3ff")
         self.log.tag_configure("jarvis", foreground="#e9f4ff")
@@ -114,7 +124,9 @@ class App:
         self.inject = inject
         self.mic = audio.MicStream(self.controller.feed)
         self.tray = None
+        self.island = ui.Island(self)
         self.root.after(100, self.pump)
+        self.root.after(33, self.animate)
 
     # ------------------------------------------------------------ UI plumbing
     def pump(self) -> None:
@@ -131,7 +143,36 @@ class App:
             pass
         self.root.after(80, self.pump)
 
+    def animate(self) -> None:
+        """~30 fps while visible: orb, island and audio level (the level decays smoothly)."""
+        t = time.monotonic()
+        speaking = self.state == "speaking"
+        target = self.controller.level if hasattr(self.controller, "level") else 0.0
+        if speaking and not target:
+            target = 0.35 + 0.25 * abs(__import__("math").sin(t * 7))
+        self.level += (target - self.level) * 0.35
+        if self.root.state() == "normal":
+            self.orb.draw(self.state, self.level, t)
+            self.label.config(bg=ui.mix("#101a30", ui.TINTS.get(self.state, "#3a7bff"), 0.25))
+            self.clock.config(text=time.strftime("%H:%M"))
+        if self.island.visible:
+            label = STATE_LABELS.get(self.state, self.state)
+            self.island.draw(self.state, label, self.detail_text if self.state in ("speaking", "tool", "error") else "", self.level, t)
+        busy = self.state not in ("idle",) or self.island.visible
+        self.root.after(33 if busy else 66, self.animate)
+
+    def minimize_to_island(self) -> None:
+        self.root.withdraw()
+        self.island.show()
+
+    def expand_from_island(self) -> None:
+        self.island.hide()
+        self.show()
+
     def render_state(self, state: str, detail: str) -> None:
+        self.state = state
+        if state in ("tool", "error"):
+            self.detail_text = detail
         color = COLORS.get(state, "#3aa0ff")
         label = STATE_LABELS.get(state, state)
         if detail and state in ("thinking", "tool"):
@@ -139,8 +180,6 @@ class App:
         if state == "idle":
             label += f" · {self.controller.hint()}"
         self.label.config(text=label)
-        self.canvas.itemconfig(self.orb, fill=color)
-        self.canvas.itemconfig(self.ring, outline=color)
         self.ear.config(relief="sunken" if self.controller.listening_enabled else "flat")
         if self.tray:
             self.tray.title = f"JARVIS M5 — {label}"
@@ -148,6 +187,8 @@ class App:
     def append(self, role: str, text: str) -> None:
         self.log.config(state="normal")
         prefix = {"user": "Você: ", "jarvis": "Jarvis: ", "tool": "", "system": ""}.get(role, "")
+        if role == "jarvis":
+            self.detail_text = text
         self.log.insert("end", prefix + text + "\n\n", role)
         self.log.see("end")
         self.log.config(state="disabled")
@@ -193,7 +234,8 @@ class App:
 
             item = pystray.MenuItem
             menu = pystray.Menu(
-                item("Mostrar JARVIS", lambda: self.on_ui(self.show), default=True),
+                item("Mostrar JARVIS", lambda: self.on_ui(self.expand_from_island), default=True),
+                item("Minimizar para a island", lambda: self.on_ui(self.minimize_to_island)),
                 item(f"Falar ({self.config.hotkey})", lambda: self.controller.hotkey()),
                 item("Parar de falar", lambda: self.controller.stop_speaking()),
                 item("Escuta contínua", lambda: self.controller.toggle_listening(),

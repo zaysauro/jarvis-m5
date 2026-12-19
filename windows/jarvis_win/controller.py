@@ -107,6 +107,9 @@ class Controller:
     # ------------------------------------------------------------ audio input (audio thread)
     def feed(self, chunk: np.ndarray) -> None:
         now = time.monotonic()
+        # Microphone level for the orb animation (0…1, smoothed).
+        rms = float(np.sqrt(np.mean((chunk.astype(np.float32) / 32768) ** 2))) if len(chunk) else 0.0
+        self.level = 0.7 * getattr(self, "level", 0.0) + 0.3 * min(1.0, rms * 12)
         with self.lock:
             self.ring.append(chunk)
             capturing = self.state in ("listening", "follow_up")
