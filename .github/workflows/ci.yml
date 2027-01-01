@@ -1,0 +1,82 @@
+name: CI
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: windows
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip
+      - run: pip install -r requirements.txt -r requirements-dev.txt
+      - name: Tests (core + Windows integration)
+        run: python -m pytest -v tests
+      - name: Build exe
+        run: >
+          pyinstaller --noconfirm --clean --windowed --name "JARVIS M5" --icon assets\jarvis.ico
+          --collect-all openwakeword --collect-all faster_whisper --collect-binaries onnxruntime --collect-binaries ctranslate2
+          --hidden-import pystray._win32 --hidden-import pynput.keyboard._win32 --hidden-import pynput.mouse._win32
+          run_jarvis.py
+      - name: Smoke test the exe (doctor runs without Ollama and must not crash)
+        shell: pwsh
+        run: |
+          $p = Start-Process -FilePath "dist\JARVIS M5\JARVIS M5.exe" -ArgumentList "doctor" -PassThru -Wait
+          "exit code: $($p.ExitCode)"
+          if ($p.ExitCode -gt 1) { exit 1 }
+      - name: Package
+        shell: pwsh
+        run: |
+          Copy-Item setup.ps1, README.md "dist\JARVIS M5\"
+          Compress-Archive -Path "dist\JARVIS M5\*" -DestinationPath JARVIS-M5-windows.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-M5-windows
+          path: windows/JARVIS-M5-windows.zip
+
+  macos:
+    runs-on: macos-15
+    defaults:
+      run:
+        working-directory: macos
+    steps:
+      - uses: actions/checkout@v4
+      - run: swift --version
+      - run: swift build
+      - run: swift test
+      - name: App bundle (ad hoc signed)
+        run: |
+          ./scripts/build-app.sh
+          ditto -c -k --keepParent "build/JARVIS M5.app" JARVIS-M5-macos.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: JARVIS-M5-macos
+          path: macos/JARVIS-M5-macos.zip
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+      - name: Publish release with checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mv JARVIS-M5-windows/*.zip JARVIS-M5-macos/*.zip .
+          sha256sum JARVIS-M5-*.zip > SHA256SUMS.txt
+          gh release create "$GITHUB_REF_NAME" JARVIS-M5-*.zip SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --title "JARVIS M5 $GITHUB_REF_NAME" --generate-notes --prerelease
