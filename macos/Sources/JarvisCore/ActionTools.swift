@@ -58,6 +58,9 @@ enum Browser {
 
 /// Runs AppleScript through osascript (macOS asks the user once to allow JARVIS to control each app).
 enum AppleScript {
+    /// Killed by our timeout: almost always macOS still waiting for the one-time Automation permission.
+    static let timedOut = "o app não respondeu a tempo. Se apareceu um aviso do macOS pedindo para controlar o navegador, clique em Permitir e peça de novo; senão, veja Ajustes do Sistema › Privacidade e Segurança › Automação."
+
     static func run(_ source: String, timeout: Double = 15) async -> (ok: Bool, output: String) {
         await withCheckedContinuation { cont in
             let p = Process()
@@ -70,7 +73,8 @@ enum AppleScript {
             DispatchQueue.global().async {
                 let o = out.fileHandleForReading.readDataToEndOfFile(), e = err.fileHandleForReading.readDataToEndOfFile()
                 p.waitUntilExit()
-                let text = String(decoding: p.terminationStatus == 0 ? o : e, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                var text = String(decoding: p.terminationStatus == 0 ? o : e, as: UTF8.self).trimmingCharacters(in: .whitespacesAndNewlines)
+                if p.terminationReason == .uncaughtSignal { text = timedOut }
                 cont.resume(returning: (p.terminationStatus == 0, text))
             }
         }
@@ -138,6 +142,12 @@ public struct BrowserTabsTool: Tool {
     public init() {}
     /// Listing/switching is harmless; closing tabs asks first (unsaved work in a page could be lost).
     public let risk = ToolRisk.safe
+    private static func action(_ args: [String: Any]) -> String { (str(args, "action") ?? "list").lowercased() }
+    public func risk(for args: [String: Any]) -> ToolRisk { Self.action(args) == "close" ? .confirm : .safe }
+    public func describe(_ args: [String: Any]) -> String {
+        let n = (args["index"] as? Int).map(String.init) ?? str(args, "index")
+        return "Fechar a aba \(n ?? "atual") do navegador (o que não foi salvo na página se perde)"
+    }
     public let spec = ToolSpec(name: "browser_tabs",
         description: "Controla as abas do navegador (Safari, Chrome, Brave, Edge, Arc): list (lista abas), new (nova aba, com url opcional), switch (vai para a aba nº), close (fecha a aba nº ou a atual), reload.",
         parametersJSON: schema(["action": ("string", "list, new, switch, close ou reload"),
@@ -149,7 +159,7 @@ public struct BrowserTabsTool: Tool {
         guard let (name, family) = Browser.pick(str(args, "browser")) else {
             return ToolResult("Esse navegador não aceita automação de abas (Firefox não aceita). Use Safari, Chrome, Brave, Edge ou Arc.", ok: false)
         }
-        let action = (str(args, "action") ?? "list").lowercased()
+        let action = Self.action(args)
         let idx = Int(str(args, "index") ?? "")
         let app = AppleScript.quote(name)
         let safari = family == .safari

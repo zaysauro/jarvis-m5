@@ -15,6 +15,8 @@ public struct ToolResult: Sendable {
 public protocol Tool: Sendable {
     var spec: ToolSpec { get }
     var risk: ToolRisk { get }
+    /// Risk of this specific call; defaults to `risk`. Lets one tool ask only for its risky actions.
+    func risk(for args: [String: Any]) -> ToolRisk
     /// Short human description of what this specific call will do, shown when asking for approval.
     func describe(_ args: [String: Any]) -> String
     func run(_ args: [String: Any]) async -> ToolResult
@@ -22,6 +24,7 @@ public protocol Tool: Sendable {
 
 public extension Tool {
     var name: String { spec.name }
+    func risk(for args: [String: Any]) -> ToolRisk { risk }
     func describe(_ args: [String: Any]) -> String { "\(spec.name) \(args)" }
 }
 
@@ -48,7 +51,7 @@ public final class ToolRegistry: @unchecked Sendable {
             return ToolResult("Ferramenta desconhecida: \(call.name)", ok: false)
         }
         let args = call.arguments
-        if tool.risk == .confirm {
+        if tool.risk(for: args) == .confirm {
             let desc = tool.describe(args)
             let ok = await approval(desc)
             audit.record("tool.approval", ["tool": call.name, "args": call.argumentsJSON, "approved": ok ? "yes" : "no"])

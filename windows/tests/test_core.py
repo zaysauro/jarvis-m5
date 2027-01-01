@@ -114,3 +114,25 @@ def test_action_guard_and_urls():
     assert personal.normalize_url("youtube") == "https://youtube.com"
     assert personal.normalize_url("receitas de bolo") is None
     assert personal.stock_symbol("petr4") == "PETR4.SA" and personal.stock_symbol("ibov") == "^BVSP"
+
+
+def test_speaker_without_audio_never_blocks(monkeypatch):
+    """A broken voice engine (e.g. no audio device) must not leave the assistant stuck in "speaking"."""
+    import threading
+    import time
+    from jarvis_win import audio
+
+    def broken(self):
+        self.q.get()
+        raise RuntimeError("no audio device")
+
+    monkeypatch.setattr(audio.sys, "platform", "win32")
+    monkeypatch.setattr(audio.Speaker, "_sapi_loop", broken)
+    sp = audio.Speaker()
+    for text in ("primeira", "segunda"):
+        sp.enqueue(text)
+        t = threading.Thread(target=sp.wait_until_done, daemon=True)
+        t.start()
+        t.join(3)
+        assert not t.is_alive(), "wait_until_done blocked"
+    assert "no audio device" in sp.error

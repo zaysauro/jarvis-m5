@@ -228,6 +228,7 @@ class Speaker:
         self._lock = threading.Lock()
         self._proc: Optional[subprocess.Popen] = None
         self.voice_name = ""
+        self.error = ""  # why speech is unavailable, if it is
         threading.Thread(target=self._run_sapi if sys.platform == "win32" else self._run_say, daemon=True).start()
 
     def enqueue(self, text: str) -> None:
@@ -263,6 +264,28 @@ class Speaker:
 
     # --- Windows SAPI
     def _run_sapi(self) -> None:
+        """Runs SAPI; if it fails (no audio device, broken voice), speech is skipped instead of blocking forever."""
+        try:
+            self._sapi_loop()
+        except Exception as e:
+            self.error = f"{type(e).__name__}: {e}"
+            self._discard_speech()
+
+    def _discard_speech(self) -> None:
+        """Keeps the queue moving without sound so wait_until_done() always returns."""
+        with self._lock:
+            self._pending = 0
+        self.idle.set()
+        while True:
+            cmd, _ = self.q.get()
+            if cmd == "quit":
+                return
+            if self.q.empty():
+                with self._lock:
+                    self._pending = 0
+                self.idle.set()
+
+    def _sapi_loop(self) -> None:
         import pythoncom
         import win32com.client
 

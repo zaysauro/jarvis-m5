@@ -183,87 +183,118 @@ struct OrbView: View {
             let speed: Double = busy ? 1.0 : (listening ? 0.6 : 0.18)
             let breathe = 0.5 + 0.5 * sin(t * (busy ? 3.0 : 1.1))
             let audio = Double(min(1, level * 1.4))
+            let f = Frame(t: t, tint: tint, speed: speed, breathe: breathe, audio: audio, busy: busy, listening: listening)
             Canvas { g, sz in
                 let c = CGPoint(x: sz.width / 2, y: sz.height / 2)
                 let r = min(sz.width, sz.height) / 2
-
-                // Outer glow
-                let glowR = r * (0.80 + 0.10 * breathe + 0.18 * audio)
-                g.fill(Path(ellipseIn: CGRect(x: c.x - glowR, y: c.y - glowR, width: glowR * 2, height: glowR * 2)),
-                       with: .radialGradient(Gradient(colors: [tint.opacity(0.45), tint.opacity(0.12), .clear]),
-                                             center: c, startRadius: 0, endRadius: glowR))
-
-                // Listening ripples
-                if listening {
-                    for k in 0..<3 {
-                        let ph = (t * 0.7 + Double(k) / 3).truncatingRemainder(dividingBy: 1)
-                        let rr = r * (0.55 + 0.45 * ph)
-                        g.stroke(Path(ellipseIn: CGRect(x: c.x - rr, y: c.y - rr, width: rr * 2, height: rr * 2)),
-                                 with: .color(tint.opacity((1 - ph) * (0.25 + 0.5 * audio))), lineWidth: 1.4)
-                    }
-                }
-
-                // Spectrum ring
-                let bars = 84
-                for i in 0..<bars {
-                    let a = Double(i) / Double(bars) * 2 * .pi
-                    let wave = 0.5 + 0.5 * sin(a * 6 + t * 5 * speed) * cos(a * 3 - t * 3 * speed)
-                    let h = r * (0.03 + 0.17 * audio * wave + (busy ? 0.04 * wave : 0.012 * breathe))
-                    let inner = r * 0.60
-                    var p = Path()
-                    p.move(to: CGPoint(x: c.x + cos(a) * inner, y: c.y + sin(a) * inner))
-                    p.addLine(to: CGPoint(x: c.x + cos(a) * (inner + h), y: c.y + sin(a) * (inner + h)))
-                    g.stroke(p, with: .color(tint.opacity(0.30 + 0.55 * wave)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
-                }
-
-                // HUD rings
-                let rings: [(Double, Double, Double, Bool)] = [(0.92, 0.70, 1.0, false), (0.84, 0.35, -1.6, true),
-                                                               (0.76, 0.55, 2.3, false), (0.50, 0.80, -0.9, true)]
-                for (k, ring) in rings.enumerated() {
-                    let (f, span, dir, dashed) = ring
-                    let rr = r * f
-                    let start = Angle.radians(t * speed * dir * 0.6 + Double(k) * 1.7)
-                    var p = Path()
-                    p.addArc(center: c, radius: rr, startAngle: start, endAngle: start + .radians(2 * .pi * span), clockwise: false)
-                    let style = dashed ? StrokeStyle(lineWidth: 1.2, dash: [2, 5]) : StrokeStyle(lineWidth: 1.8, lineCap: .round)
-                    g.stroke(p, with: .linearGradient(Gradient(colors: [tint.opacity(0.95), Theme.violet.opacity(0.4), tint.opacity(0.05)]),
-                                                      startPoint: CGPoint(x: c.x - rr, y: c.y - rr),
-                                                      endPoint: CGPoint(x: c.x + rr, y: c.y + rr)), style: style)
-                }
-
-                // Tilted orbits with satellites (atom-like)
-                for k in 0..<3 {
-                    let tilt = Double(k) * .pi / 3 + t * 0.05
-                    let rx = r * 0.98, ry = r * 0.30
-                    var orbit = Path(ellipseIn: CGRect(x: -rx, y: -ry, width: rx * 2, height: ry * 2))
-                    orbit = orbit.applying(CGAffineTransform(rotationAngle: tilt)).applying(CGAffineTransform(translationX: c.x, y: c.y))
-                    g.stroke(orbit, with: .color(tint.opacity(0.10)), lineWidth: 0.7)
-                    let ang = t * speed * (1.6 + 0.4 * Double(k)) * 1.4 + Double(k) * 2
-                    let px = rx * cos(ang), py = ry * sin(ang)
-                    let sp = CGPoint(x: c.x + px * cos(tilt) - py * sin(tilt), y: c.y + px * sin(tilt) + py * cos(tilt))
-                    let sr = 2.2 + 1.5 * audio
-                    g.fill(Path(ellipseIn: CGRect(x: sp.x - sr * 3, y: sp.y - sr * 3, width: sr * 6, height: sr * 6)),
-                           with: .radialGradient(Gradient(colors: [tint.opacity(0.6), .clear]), center: sp, startRadius: 0, endRadius: sr * 3))
-                    g.fill(Path(ellipseIn: CGRect(x: sp.x - sr, y: sp.y - sr, width: sr * 2, height: sr * 2)), with: .color(.white.opacity(0.9)))
-                }
-
-                // Core
-                let coreR = r * (0.30 + 0.035 * breathe + 0.12 * audio)
-                var core = g
-                core.addFilter(.blur(radius: 2))
-                core.fill(Path(ellipseIn: CGRect(x: c.x - coreR, y: c.y - coreR, width: coreR * 2, height: coreR * 2)),
-                          with: .radialGradient(Gradient(colors: [.white, tint, tint.opacity(0.15)]),
-                                                center: c, startRadius: 0, endRadius: coreR))
-                // Swirl inside the core
-                var swirl = Path()
-                swirl.addArc(center: c, radius: coreR * 0.62, startAngle: .radians(t * 1.5), endAngle: .radians(t * 1.5 + 2.2), clockwise: false)
-                g.stroke(swirl, with: .color(.white.opacity(0.45)), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
-                let hl = CGRect(x: c.x - coreR * 0.55, y: c.y - coreR * 0.75, width: coreR * 0.7, height: coreR * 0.45)
-                g.fill(Path(ellipseIn: hl), with: .color(.white.opacity(0.35)))
+                Self.drawGlow(g, c, r, f)
+                Self.drawRipples(g, c, r, f)
+                Self.drawSpectrum(g, c, r, f)
+                Self.drawRings(g, c, r, f)
+                Self.drawOrbits(g, c, r, f)
+                Self.drawCore(g, c, r, f)
             }
         }
         .frame(width: size, height: size)
         .accessibilityLabel(state.label)
+    }
+
+    /// Values shared by every layer of one animation frame.
+    private struct Frame {
+        let t: Double, tint: Color, speed: Double, breathe: Double, audio: Double
+        let busy: Bool, listening: Bool
+    }
+
+    private static func drawGlow(_ g: GraphicsContext, _ c: CGPoint, _ r: CGFloat, _ f: Frame) {
+        let tint = f.tint, breathe = f.breathe, audio = f.audio
+        // Outer glow
+        let glowR = r * (0.80 + 0.10 * breathe + 0.18 * audio)
+        g.fill(Path(ellipseIn: CGRect(x: c.x - glowR, y: c.y - glowR, width: glowR * 2, height: glowR * 2)),
+               with: .radialGradient(Gradient(colors: [tint.opacity(0.45), tint.opacity(0.12), .clear]),
+                                     center: c, startRadius: 0, endRadius: glowR))
+    }
+
+    private static func drawRipples(_ g: GraphicsContext, _ c: CGPoint, _ r: CGFloat, _ f: Frame) {
+        let t = f.t, tint = f.tint, audio = f.audio, listening = f.listening
+        // Listening ripples
+        if listening {
+            for k in 0..<3 {
+                let ph = (t * 0.7 + Double(k) / 3).truncatingRemainder(dividingBy: 1)
+                let rr = r * (0.55 + 0.45 * ph)
+                g.stroke(Path(ellipseIn: CGRect(x: c.x - rr, y: c.y - rr, width: rr * 2, height: rr * 2)),
+                         with: .color(tint.opacity((1 - ph) * (0.25 + 0.5 * audio))), lineWidth: 1.4)
+            }
+        }
+    }
+
+    private static func drawSpectrum(_ g: GraphicsContext, _ c: CGPoint, _ r: CGFloat, _ f: Frame) {
+        let t = f.t, tint = f.tint, speed = f.speed, breathe = f.breathe, audio = f.audio, busy = f.busy
+        // Spectrum ring
+        let bars = 84
+        for i in 0..<bars {
+            let a = Double(i) / Double(bars) * 2 * .pi
+            let wave = 0.5 + 0.5 * sin(a * 6 + t * 5 * speed) * cos(a * 3 - t * 3 * speed)
+            let h = r * (0.03 + 0.17 * audio * wave + (busy ? 0.04 * wave : 0.012 * breathe))
+            let inner = r * 0.60
+            var p = Path()
+            p.move(to: CGPoint(x: c.x + cos(a) * inner, y: c.y + sin(a) * inner))
+            p.addLine(to: CGPoint(x: c.x + cos(a) * (inner + h), y: c.y + sin(a) * (inner + h)))
+            g.stroke(p, with: .color(tint.opacity(0.30 + 0.55 * wave)), style: StrokeStyle(lineWidth: 1.5, lineCap: .round))
+        }
+    }
+
+    private static func drawRings(_ g: GraphicsContext, _ c: CGPoint, _ r: CGFloat, _ f: Frame) {
+        let t = f.t, tint = f.tint, speed = f.speed
+        // HUD rings
+        let rings: [(Double, Double, Double, Bool)] = [(0.92, 0.70, 1.0, false), (0.84, 0.35, -1.6, true),
+                                                       (0.76, 0.55, 2.3, false), (0.50, 0.80, -0.9, true)]
+        for (k, ring) in rings.enumerated() {
+            let (frac, span, dir, dashed) = ring
+            let rr = r * frac
+            let start = Angle.radians(t * speed * dir * 0.6 + Double(k) * 1.7)
+            var p = Path()
+            p.addArc(center: c, radius: rr, startAngle: start, endAngle: start + .radians(2 * .pi * span), clockwise: false)
+            let style = dashed ? StrokeStyle(lineWidth: 1.2, dash: [2, 5]) : StrokeStyle(lineWidth: 1.8, lineCap: .round)
+            g.stroke(p, with: .linearGradient(Gradient(colors: [tint.opacity(0.95), Theme.violet.opacity(0.4), tint.opacity(0.05)]),
+                                              startPoint: CGPoint(x: c.x - rr, y: c.y - rr),
+                                              endPoint: CGPoint(x: c.x + rr, y: c.y + rr)), style: style)
+        }
+    }
+
+    private static func drawOrbits(_ g: GraphicsContext, _ c: CGPoint, _ r: CGFloat, _ f: Frame) {
+        let t = f.t, tint = f.tint, speed = f.speed, audio = f.audio
+        // Tilted orbits with satellites (atom-like)
+        for k in 0..<3 {
+            let tilt = Double(k) * .pi / 3 + t * 0.05
+            let rx = r * 0.98, ry = r * 0.30
+            var orbit = Path(ellipseIn: CGRect(x: -rx, y: -ry, width: rx * 2, height: ry * 2))
+            orbit = orbit.applying(CGAffineTransform(rotationAngle: tilt)).applying(CGAffineTransform(translationX: c.x, y: c.y))
+            g.stroke(orbit, with: .color(tint.opacity(0.10)), lineWidth: 0.7)
+            let ang = t * speed * (1.6 + 0.4 * Double(k)) * 1.4 + Double(k) * 2
+            let px = rx * cos(ang), py = ry * sin(ang)
+            let sp = CGPoint(x: c.x + px * cos(tilt) - py * sin(tilt), y: c.y + px * sin(tilt) + py * cos(tilt))
+            let sr = 2.2 + 1.5 * audio
+            g.fill(Path(ellipseIn: CGRect(x: sp.x - sr * 3, y: sp.y - sr * 3, width: sr * 6, height: sr * 6)),
+                   with: .radialGradient(Gradient(colors: [tint.opacity(0.6), .clear]), center: sp, startRadius: 0, endRadius: sr * 3))
+            g.fill(Path(ellipseIn: CGRect(x: sp.x - sr, y: sp.y - sr, width: sr * 2, height: sr * 2)), with: .color(.white.opacity(0.9)))
+        }
+    }
+
+    private static func drawCore(_ g: GraphicsContext, _ c: CGPoint, _ r: CGFloat, _ f: Frame) {
+        let t = f.t, tint = f.tint, breathe = f.breathe, audio = f.audio
+        // Core
+        let coreR = r * (0.30 + 0.035 * breathe + 0.12 * audio)
+        var core = g
+        core.addFilter(.blur(radius: 2))
+        core.fill(Path(ellipseIn: CGRect(x: c.x - coreR, y: c.y - coreR, width: coreR * 2, height: coreR * 2)),
+                  with: .radialGradient(Gradient(colors: [.white, tint, tint.opacity(0.15)]),
+                                        center: c, startRadius: 0, endRadius: coreR))
+        // Swirl inside the core
+        var swirl = Path()
+        swirl.addArc(center: c, radius: coreR * 0.62, startAngle: .radians(t * 1.5), endAngle: .radians(t * 1.5 + 2.2), clockwise: false)
+        g.stroke(swirl, with: .color(.white.opacity(0.45)), style: StrokeStyle(lineWidth: 1.2, lineCap: .round))
+        let hl = CGRect(x: c.x - coreR * 0.55, y: c.y - coreR * 0.75, width: coreR * 0.7, height: coreR * 0.45)
+        g.fill(Path(ellipseIn: hl), with: .color(.white.opacity(0.35)))
     }
 }
 

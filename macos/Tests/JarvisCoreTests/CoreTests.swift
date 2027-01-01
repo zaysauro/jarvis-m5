@@ -183,3 +183,21 @@ import Testing
         #expect(Browser.normalizeURL("javascript:alert(1)") == nil)
     }
 }
+
+@Suite struct PerCallRiskTests {
+    @Test func onlyClosingATabAsks() {
+        let t = BrowserTabsTool()
+        #expect(t.risk(for: ["action": "list"]) == .safe)
+        #expect(t.risk(for: ["action": "new", "url": "youtube"]) == .safe)
+        #expect(t.risk(for: ["action": "close"]) == .confirm)
+        #expect(t.risk(for: ["action": " Close "]) == .confirm)
+        #expect(t.describe(["action": "close", "index": 3]).contains("aba 3"))
+        #expect(RunCommandTool().risk(for: [:]) == .confirm)
+    }
+
+    @Test func appleScriptTimeoutIsExplained() async {
+        let r = await AppleScript.run("delay 5", timeout: 0.5)
+        #expect(!r.ok)
+        #expect(r.output.contains("não respondeu a tempo"))
+    }
+}
